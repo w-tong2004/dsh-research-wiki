@@ -1,0 +1,10 @@
+node_modules/
+/dist/
+__pycache__/
+.ruff_cache/
+*.sqlite*
+*.db
+*.db-*
+.env
+.env.*
+*.tgz

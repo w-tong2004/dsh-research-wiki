@@ -1,0 +1,80 @@
+import { processSource } from './processor.mjs'
+
+// One background run per mounted library. Only completed passages and failed revisions
+// are durable; a new host process waits for an explicit start before calling a model.
+export function createJobs(runtime, extractionRoute) {
+  let controller
+  let state = { phase: 'idle', operation: null, processed: 0, errors: 0 }
+
+  async function overview(signal) {
+    const totals = await runtime.run('batch_overview', {}, signal)
+    return { ...totals, ...state }
+  }
+
+  async function work(operation, authorize, signal) {
+    const run = (action, args, requestSignal = signal) => {
+      signal.throwIfAborted()
+      authorize()
+      return runtime.run(action, args, requestSignal)
+    }
+    if (operation === 'index') {
+      do {
+        state.coverage = await run('index_batch', {})
+      } while (!state.coverage.complete)
+      return
+    }
+    const { agent, llm } = authorize()
+    const selection = agent.session?.requestHeader?.()?.config
+    const route = extractionRoute || (selection?.provider && selection.model ? selection : agent.options)
+    if (!route?.model || !route?.provider) throw new Error('请先在当前会话中选择提炼模型。')
+    const fixedRoute = { provider: route.provider, model: route.model }
+    let cursor = ''
+    while (true) {
+      const sources = await run('batch_targets', { cursor, retry: operation === 'retry' })
+      if (!sources.length) return
+      for (const source of sources) {
+        cursor = source.source_id
+        state.current = source.title
+        try {
+          let progress
+          do {
+            const deadline = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
+            const step = async (action, args) => {
+              const result = await run(action, args, deadline)
+              if (action === 'progress' && result.digest !== source.digest) {
+                throw new Error('来源已更新，新版可在下一次任务中处理。')
+              }
+              return result
+            }
+            progress = await processSource(step, llm, agent, deadline, source.source_id, 1, fixedRoute)
+          } while (progress.status !== 'ready')
+          state.processed++
+        } catch (error) {
+          signal.throwIfAborted()
+          await run('batch_failure', { source_id: source.source_id, digest: source.digest, reason: String(error.message || error) })
+          state.errors++
+        }
+      }
+    }
+  }
+
+  function start(operation, authorize) {
+    if (!['extract', 'retry', 'index'].includes(operation)) throw new Error('未知任务。')
+    if (controller) throw new Error('已有任务在运行，请先暂停。')
+    authorize()
+    controller = new AbortController()
+    const signal = controller.signal
+    state = { phase: 'running', operation, processed: 0, errors: 0 }
+    work(operation, authorize, signal).then(() => { state.phase = 'done' }, error => {
+      state.phase = signal.aborted ? 'paused' : 'error'
+      if (!signal.aborted) state.message = String(error.message || error)
+    }).finally(() => { delete state.current; controller = undefined })
+    return { ...state }
+  }
+
+  function pause() {
+    if (controller) { state.phase = 'pausing'; controller.abort() }
+    return { ...state }
+  }
+  return { overview, start, pause }
+}

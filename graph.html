@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研究经验库 · 关系图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#182f35;background:#f6f7f3}
+main{max-width:1500px;margin:auto;padding:24px}h1{font-size:25px;margin:0 0 12px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}input,button{background:#fff;border:1px solid #adbbb8;border-radius:5px;padding:7px 10px;font:inherit;color:inherit}
+input{width:min(310px,100%)}button{cursor:pointer}#count{color:#51645e}.stage{max-height:68vh;overflow:auto;background:#fff;border:1px solid #c6d3cf;border-radius:8px;margin:14px 0}
+svg{display:block;width:100%;min-width:840px}svg text{font:13px system-ui,sans-serif;fill:#193635;pointer-events:none}
+svg g[role=button]{cursor:pointer}svg g[role=button]:focus rect,svg g[role=button]:hover rect{stroke:#173938;stroke-width:2px}
+aside{padding:13px 18px;background:#e8efeb;overflow-wrap:anywhere}aside p{margin:2px 0;white-space:pre-wrap}
+.key{font-weight:650}
+</style>
+<main>
+<h1>研究经验库关系图</h1>
+<header><label>筛选 <input id="filter" type="search" placeholder="输入问题、方法或论文名"></label>
+<button id="reset">显示全部</button><span id="count" aria-live="polite"></span></header>
+<div class="stage"><svg id="graph" role="group" aria-label="资料与研究知识的关联"></svg></div>
+<aside id="detail" aria-live="polite">点击节点查看关联来源与证据。</aside>
+</main>
+<script type="application/json" id="data">__WIKI_GRAPH_DATA__</script>
+<script>
+'use strict';
+const data = JSON.parse(document.getElementById('data').textContent);
+const labels = {source:'来源',entry:'证据',problem:'研究问题',method:'方法',gap:'研究空白',claim:'发现',disagreement:'研究分歧'};
+const colors = {source:'#cde5de',entry:'#f6e7c9',problem:'#dbe8ff',method:'#eadff7',gap:'#fae2de',claim:'#e2efcf',disagreement:'#ffd6be'};
+const statusLabels = {unreviewed:'待核对',supported:'引文支持',contradicted:'引文相反',insufficient:'证据不足',
+  candidate:'候选分歧',different_conditions:'实验条件不同',comparable_opposite:'条件可比且方向相反',
+  insufficient_evidence:'证据不足',needs_review:'来源已变，需要复核'};
+const nodes = data.nodes;
+const edges = data.edges;
+const byId = new Map(nodes.map(node => [node.id,node]));
+const near = new Map(nodes.map(node => [node.id,new Set()]));
+for (const edge of edges) {
+  near.get(edge.source)?.add(edge.target);
+  near.get(edge.target)?.add(edge.source);
+}
+const graph = document.getElementById('graph');
+const field = document.getElementById('filter');
+const detail = document.getElementById('detail');
+let selected = null;
+function svg(tag,attrs,parent) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for (const [name,value] of Object.entries(attrs)) el.setAttribute(name,value);
+  parent.appendChild(el);
+  return el;
+}
+function neighborhood(ids) {
+  const visible = new Set(ids);
+  for (const id of ids) {
+    for (const next of near.get(id) || []) {
+      visible.add(next);
+      if (byId.get(next)?.type==='entry') for(const related of near.get(next)) visible.add(related);
+    }
+  }
+  return visible;
+}
+function line(parent, key, value) {
+  if (!value) return;
+  const row = document.createElement('p');
+  const label = document.createElement('span');
+  label.className='key'; label.textContent=key+'　';
+  row.append(label,document.createTextNode(value)); parent.appendChild(row);
+}
+function inspect(node) {
+  selected=node.id; field.value='';
+  detail.replaceChildren();
+  line(detail,labels[node.type]||node.type,node.label);
+  line(detail,'状态',statusLabels[node.effective_status || node.review_status]);
+  if (node.pending_update) line(detail,'版本','显示上次已发布结果，新版正在提炼。');
+  line(detail,'依据',node.review_reason || node.reason);
+  line(detail,'分歧编号',node.disagreement_id);
+  line(detail,'条件',node.condition);
+  line(detail,'PDF 页码',node.evidence_page);
+  line(detail,node.evidence_truncated?'原文节选':'原文',node.evidence);
+  line(detail,'来源编号',node.source_id);
+  const adjacent=[...(near.get(node.id)||[])].map(id=>byId.get(id));
+  if (node.type!=='entry') line(detail,'关联',adjacent.length+' 项，点击证据节点可查看摘录。');
+  draw();
+}
+function draw() {
+  graph.replaceChildren();
+  const needle = field.value.trim().toLocaleLowerCase();
+  const matches = selected ? [selected] : nodes.filter(n=>(n.label||'').toLocaleLowerCase().includes(needle)).map(n=>n.id);
+  const subset = (selected||needle) ? neighborhood(matches) : new Set(byId.keys());
+  const groups=[[],[],[]];
+  for (const node of nodes) if (subset.has(node.id)) groups[node.type==='source'?0:node.type==='entry'?1:2].push(node);
+  const positions=new Map();
+  const height=Math.max(120,60+Math.max(...groups.map(g=>g.length))*40);
+  graph.setAttribute('viewBox','0 0 1050 '+height);
+  for (const [col,items] of groups.entries()) {
+    svg('text',{x:16+350*col,y:22},graph).textContent=['资料','实验或证据片段','问题、方法、发现与分歧'][col];
+    items.forEach((node,i)=>positions.set(node.id,[16+350*col,36+40*i]));
+  }
+  for (const edge of edges) {
+    const a=positions.get(edge.source),b=positions.get(edge.target);
+    if (!a||!b) continue;
+    svg('line',{x1:a[0]+282,y1:a[1]+14,x2:b[0],y2:b[1]+14,stroke:'#b0c1bb','stroke-width':1},graph);
+  }
+  for (const [id,[x,y]] of positions) {
+    const node=byId.get(id);
+    const g=svg('g',{role:'button',tabindex:0,'aria-label':(labels[node.type]||'')+' '+node.label},graph);
+    svg('rect',{x,y,width:282,height:29,rx:5,fill:colors[node.type]||'#eee',stroke:id===selected?'#214b45':'#bac8c3'},g);
+    svg('title',{},g).textContent=node.label;
+    const caption=(labels[node.type]||node.type)+' · '+node.label;
+    const text=svg('text',{x:x+8,y:y+19},g);
+    text.textContent=caption;
+    if (text.getComputedTextLength()>265) {
+      let low=0, high=caption.length;
+      while (high-low>1) {
+        const mid=(low+high)>>1; text.textContent=caption.slice(0,mid)+'…';
+        if (text.getComputedTextLength()>265) high=mid; else low=mid;
+      }
+      text.textContent=caption.slice(0,low)+'…';
+    }
+    g.onclick=()=>inspect(node);
+    g.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();inspect(node)}};
+  }
+  const count=document.getElementById('count');
+  count.textContent=positions.size+' 个节点'+(data.truncated?' · 仅展示本次导出范围':'');
+}
+function clearSelection(){selected=null;detail.textContent='点击节点查看关联来源与证据。';draw()}
+field.oninput=clearSelection;
+document.getElementById('reset').onclick=()=>{field.value='';clearSelection()};
+draw();
+</script>
+</html>
