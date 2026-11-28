@@ -256,8 +256,8 @@ def export_graph(data, output_path):
     return str(target)
 
 
-def search_library(db, query, limit=12, include_raw=False):
-    result = library.search(db, query, limit)
+def search_library(db, query, limit=12, include_raw=False, include_titles=False):
+    result = library.search(db, query, limit, include_titles=include_titles)
     if not include_raw:
         return result
     result["raw_hits"] = library.raw_search(db, query, limit)

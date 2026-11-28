@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { buildBrowserHtml } from '../browser/build.mjs'
+
+const chrome = [process.env.WIKI_TEST_CHROMIUM,
+  process.env.ProgramFiles && join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe'),
+  process.env['ProgramFiles(x86)'] && join(process.env['ProgramFiles(x86)'], 'Microsoft/Edge/Application/msedge.exe'),
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/chromium', '/usr/bin/google-chrome',
+].find(path => path && existsSync(path))
+
+// Runs inside an opaque-origin, script-only iframe, just like an MCP App view.
+async function clickThrough() {
+  const wait = async (predicate, label) => {
+    for (let i = 0; i < 240; i++) {
+      const value = predicate()
+      if (value) return value
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    throw new Error('Timed out: ' + label + ' (' + document.body.innerText.slice(-300) + ')')
+  }
+  const includes = fragment => wait(() => document.body.innerText.includes(fragment), fragment)
+  const click = async label => (await wait(() => [...document.querySelectorAll('button')]
+    .find(b => !b.disabled && b.innerText.includes(label)), label)).click()
+  const expect = (condition, message) => { if (!condition) throw new Error(message) }
+  const type = (input, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  try {
+    await includes('示例草稿')
+    expect(![...document.querySelectorAll('.rw-tab')].some(b => b.innerText === '任务'), 'DSH-only jobs tab visible')
+    expect(!document.documentElement.scrollWidth || document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow')
+    expect(document.documentElement.style.colorScheme === 'dark', 'host theme ignored')
+    await click('示例草稿')
+    await includes('第一段原文')
+    await click('下一段')
+    await includes('最后一段原文')
+    await click('上一段')
+    await includes('第一段原文')
+    await click('来源目录')
+    await includes('检查章节')
+    await click('资料')
+    await includes('已发布笔记')
+    await click('已发布笔记')
+    await includes('发布摘要')
+    await click('阅读已发布原文')
+    await includes('旧版原文')
+    await click('阅读最新原文')
+    await includes('修订版正文')
+    const input = document.querySelector('input[aria-label="搜索经验库"]')
+    type(input, '关键词')
+    await wait(() => !input.form.querySelector('button').disabled, 'search enabled')
+    input.form.querySelector('button').click()
+    await includes('原文命中')
+    await click('草稿命中')
+    await wait(() => document.querySelector('mark')?.textContent === '关键词', 'highlighted keyword')
+    await click('‹ 返回')
+    await click('混合检索')
+    await includes('没有找到匹配证据')
+    await click('找相关论文')
+    const discoveryInput = document.querySelector('.rw-discovery-form input')
+    type(discoveryInput, '研究检索')
+    await wait(() => !discoveryInput.form.querySelector('button').disabled, 'discovery enabled')
+    discoveryInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(!document.body.innerText.includes('当前未找到匹配论文'), 'composing Enter submitted early')
+    discoveryInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await includes('当前未找到匹配论文')
+    await click('关系图')
+    await includes('没有匹配的关系')
+    await click('研究课题')
+    await includes('浏览器测试课题')
+    await click('浏览器测试课题')
+    await includes('课题中还没有主张')
+    await click('范例与 Agent 经验')
+    await includes('还没有经验卡')
+    await click('查看写作范例')
+    await includes('尚未收录写作范例')
+    await click('研究分歧')
+    await includes('这条记录已经移除')
+    await click('重试')
+    await includes('还没有分歧记录')
+    parent.postMessage({ fixtureResult: 'passed' }, '*')
+  } catch (e) { parent.postMessage({ fixtureResult: e.message }, '*') }
+}
+
+// The host proxies tools/call and deliberately never exposes its origin to the app.
+function hostScript() {
+  const iframe = document.querySelector('iframe')
+  const methods = []
+  async function finish(result) {
+    await fetch('/result', { method: 'POST', body: JSON.stringify({ result, methods }) })
+  }
+  addEventListener('message', async ({ data: msg, source }) => {
+    if (source !== iframe.contentWindow) return
+    if (msg.fixtureResult) return finish(msg.fixtureResult)
+    if (!msg.method) return
+    methods.push(msg.method)
+    const reply = result => source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, '*')
+    if (msg.method === 'ui/initialize') return reply({
+      protocolVersion: '2026-01-26', hostInfo: { name: 'test-host', version: '1' },
+      hostCapabilities: { serverTools: {} }, hostContext: { theme: 'dark', displayMode: 'inline' },
+    })
+    if (msg.method === 'tools/call') {
+      if (!methods.includes('ui/notifications/initialized')) return finish('tool before initialization')
+      if (msg.params.name !== 'wiki_query') return finish('unexpected non-reading tool')
+      const response = await fetch('/tool', { method: 'POST', body: JSON.stringify(msg.params.arguments) })
+      return reply(await response.json())
+    }
+  })
+  iframe.src = '/view'
+}
+
+function fixture() {
+  const sources = [
+    { source_id: 'draft', title: '示例草稿', kind: 'paper', status: 'pending', digest: '2'.repeat(64), entry_count: 0 },
+    { source_id: 'ready', title: '已发布笔记', kind: 'note', status: 'pending', digest: '3'.repeat(64), published_digest: '1'.repeat(64), pending_update: true, entry_count: 0 },
+  ]
+  const full = '第一段原文' + '文'.repeat(1900) + '关键词' + '最后一段原文'
+  let firstDifferences = true
+  return ({ action, args }) => {
+    switch (action) {
+      case 'status': return { sources, counts: { ready: 0, pending: 2 } }
+      case 'page':
+        assert.equal(args.include_entries, true)
+        return { title: '已发布笔记', pending_update: true, summary: '发布摘要', entry_count: 0, entries: [], related_pages: [] }
+      case 'read': {
+        const draft = args.source_id === 'draft'
+        const obsolete = !draft && args.digest === sources[1].published_digest
+        const original = draft ? full : obsolete ? '旧版原文' : '修订版正文'
+        const offset = args.offset || 0, content = original.slice(offset, offset + args.limit), end = offset + content.length
+        return { content, offset, end_offset: end, total_length: original.length, next_offset: end < original.length ? end : null,
+          digest: args.digest || sources[1].digest, snapshot: obsolete ? 'published' : 'current' }
+      }
+      case 'sections': return { sections: [{ title: '检查章节', ordinal: 0, start: 0 }] }
+      case 'search': return { entries: [], summaries: [], raw_hits: [{ ...sources[0], title: '草稿命中', passage: '关键词', match_offset: full.indexOf('关键词') }] }
+      case 'hybrid_search': return { channels: ['keyword'], hits: [] }
+      case 'discover': return { papers: [] }
+      case 'graph': return { nodes: [], edges: [] }
+      case 'ccfa_project': return { items: [{ project_id: 'p', title: '浏览器测试课题', public_terms: [] }] }
+      case 'ccfa_claim': case 'experience_list': case 'ccfa_exemplar': return { items: [] }
+      case 'list_disagreements':
+        if (firstDifferences) { firstDifferences = false; return null }
+        return { disagreements: [] }
+      default: throw new Error('Unexpected action: ' + action)
+    }
+  }
+}
+
+test('interactive wiki reads versioned originals through the MCP Apps iframe protocol', {
+  skip: !chrome && 'WIKI_TEST_CHROMIUM can point to a Chromium executable', timeout: 60000,
+}, async t => {
+  const page = await buildBrowserHtml()
+  const profile = await mkdtemp(join(tmpdir(), 'research-wiki-iframe-'))
+  const query = fixture()
+  const finished = Promise.withResolvers()
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const json = () => JSON.parse(Buffer.concat(chunks).toString())
+    if (req.url === '/tool') {
+      try { return res.end(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(query(json())) }] })) }
+      catch (e) { return res.end(JSON.stringify({ isError: true, content: [{ type: 'text', text: e.message }] })) }
+    }
+    if (req.url === '/result') { finished.resolve(json()); return res.end('ok') }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    if (req.url === '/view') {
+      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+      return res.end(page.replace('</body>', '<script>(' + clickThrough + ')()</script></body>'))
+    }
+    res.end('<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:340px;height:490px"></iframe><script>(' + hostScript + ')()</script>')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const browser = spawn(chrome, ['--headless', '--disable-gpu', '--disable-dev-shm-usage',
+    '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile,
+    'http://127.0.0.1:' + server.address().port], { windowsHide: true, stdio: 'ignore' })
+  browser.once('error', error => finished.reject(error))
+  const exited = once(browser, 'exit')
+  t.after(async () => {
+    browser.kill()
+    await exited
+    server.closeAllConnections()
+    server.close()
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 160 })
+  })
+  const timeout = setTimeout(() => finished.reject(new Error('No browser result')), 40000)
+  t.after(() => clearTimeout(timeout))
+  const { result, methods } = await finished.promise
+  assert.equal(result, 'passed')
+  for (const expected of ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'tools/call']) {
+    assert.ok(methods.includes(expected), expected)
+  }
+})

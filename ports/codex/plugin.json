@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "research-wiki",
+  "version": "0.2.0",
+  "description": "在 Codex 中检索本地研究经验库、回查原文，并整理选定的研究资料。",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "研究经验库",
+        "shortDescription": "浏览资料列表、阅读原文和查看关系图",
+        "developerName": "w-tong2004",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "defaultPrompt": ["打开研究经验库。", "从研究经验库中找出相关证据，并给出原文位置。"]
+      }
+    }
+  }
+}

@@ -763,13 +763,18 @@ def raw_search(db: str, query: str, limit: int = 12) -> list[dict]:
         return [dict(row) for row in rows]
 
 
-def search(db: str, query: str, limit: int = 12) -> dict:
-    """Find ready summaries and findings by keywords, including Chinese text."""
+def search(db: str, query: str, limit: int = 12, *, include_titles: bool = False) -> dict:
+    """Search published evidence, optionally including titles of current source revisions."""
     query = _text(query, "query").strip()
     limit = _integer(limit, "limit", 1, 200)
+    if not isinstance(include_titles, bool):
+        raise TypeError("include_titles must be a boolean")
+    result = {"summaries": [], "entries": []}
+    if include_titles:
+        result["title_hits"] = []
     with _connection(db) as conn:
         if not conn:
-            return {"summaries": [], "entries": []}
+            return result
         from . import knowledge
         labels = knowledge.label_resolver(conn)
         conn.create_function("wiki_display", 2, labels.display, deterministic=True)
@@ -777,6 +782,14 @@ def search(db: str, query: str, limit: int = 12) -> dict:
         rank = _ranker(query)
         conn.create_function("wiki_rank", -1, rank, deterministic=True)
         normalized = _normalize(query)
+        if include_titles:
+            conn.create_function("wiki_normalize", 1, _normalize, deterministic=True)
+            title_rows = conn.execute("""
+                SELECT source_id, title, kind, digest, status FROM sources
+                WHERE instr(wiki_normalize(title), ?) > 0
+                ORDER BY wiki_normalize(title) = ? DESC, updated_at DESC, source_id LIMIT ?
+            """, (normalized, normalized, limit))
+            result["title_hits"] = [dict(row) for row in title_rows]
         match = keyword_index.match_expression(_query_terms(normalized) or [normalized]) if keyword_index.available(conn) else None
         summary_filter, entry_filter = "", ""
         summary_params, entry_params = [], []
@@ -807,7 +820,9 @@ def search(db: str, query: str, limit: int = 12) -> dict:
             WHERE {entry_filter} ({score}) > 0
             ORDER BY ({score}) DESC, s.updated_at DESC, s.source_id, e.ordinal LIMIT ?
         """, (*entry_params, limit))
-        return {"summaries": [_row_dict(row) for row in summaries], "entries": [_row_dict(row) for row in findings]}
+        result["summaries"] = [_row_dict(row) for row in summaries]
+        result["entries"] = [_row_dict(row) for row in findings]
+        return result
 
 
 def compare(db: str, problem: str, method: str = "", limit: int = 24, papers_only: bool = False) -> dict:

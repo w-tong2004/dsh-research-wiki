@@ -24,19 +24,27 @@ function importRoots() {
   return roots
 }
 
-const runtime = createWorkerRuntime({ db: libraryPath(), python: process.env.DSH_RESEARCH_WIKI_PYTHON || defaultPython() })
+const dbPath = libraryPath()
+const runtime = createWorkerRuntime({ db: dbPath, python: process.env.DSH_RESEARCH_WIKI_PYTHON || defaultPython() })
 const run = createOperations({ runtime, importRoots: importRoots() })
-const published = process.env.RESEARCH_WIKI_READ_ONLY === '1' ? tools.filter(t => t.name === 'wiki_query') : tools
+const browser = __CODEX_BROWSER__ ? await import('./browser-tool.mjs') : null
+const operations = process.env.RESEARCH_WIKI_READ_ONLY === '1' ? tools.filter(t => t.name === 'wiki_query') : tools
+const published = browser ? [...operations.map(tool => ({
+  ...tool,
+  _meta: { ...tool._meta, ui: { visibility: tool.name === 'wiki_query' ? ['model', 'app'] : ['model'] } },
+})), browser.descriptor] : operations
 const available = new Set(published.map(t => t.name))
 const transport = serveStdio(() => {
-  const server = new Server({ name: 'research-wiki', version: '0.1.0' }, {
-    capabilities: { tools: {} },
+  const server = new Server({ name: 'research-wiki', version: browser ? '0.2.0' : '0.1.0' }, {
+    capabilities: browser ? { tools: {}, resources: {} } : { tools: {} },
     instructions: 'Use this local research library to find evidence, then read its source at the returned revision and offset. Use write tools only for material the user selects.',
   })
+  if (browser) browser.registerResources(server, () => new ProtocolError(ProtocolErrorCode.InvalidParams, 'Unknown library UI resource.'))
   server.setRequestHandler('tools/list', async () => ({ tools: published }))
   server.setRequestHandler('tools/call', async ({ params }, ctx) => {
     if (!available.has(params.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Unavailable tool: ' + params.name)
     try {
+      if (browser && params.name === browser.descriptor.name) return await browser.openLibrary(dbPath)
       const result = await run(params.name, params.arguments || {}, ctx.mcpReq.signal)
       return { content: [{ type: 'text', text: JSON.stringify(result) }] }
     } catch (error) {

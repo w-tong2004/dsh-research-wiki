@@ -18,6 +18,24 @@ async function fixture(t) {
   return {call,root,inbox,db}
 }
 
+test('title search finds pending current revisions without fabricating a passage match', async t => {
+  const {call} = await fixture(t)
+  const query = {query:'Case Test', include_raw:true}
+  const empty = await call('wiki_query','search',{...query, include_titles:true})
+  assert.deepEqual(empty.title_hits,[])
+  const source = await call('wiki_ingest','import',{source_id:'draft',title:'ＣＡＳＥ    Test',kind:'note',content:'First text.'})
+  const previous = await call('wiki_query','search',query)
+  assert.equal(previous.title_hits,undefined)
+  const hit = await call('wiki_query','search',{...query, include_titles:true})
+  assert.deepEqual(hit.raw_hits,[])
+  assert.deepEqual(hit.title_hits,[{source_id:'draft',title:'ＣＡＳＥ    Test',kind:'note',digest:source.digest,status:'pending'}])
+  const updated = await call('wiki_ingest','import',{source_id:'draft',expected_digest:source.digest,title:'Revised title',kind:'note',content:'Second text.'})
+  assert.deepEqual((await call('wiki_query','search',{...query,include_titles:true})).title_hits,[])
+  const {title_hits:[current]} = await call('wiki_query','search',{query:'revised',include_titles:true})
+  assert.equal(current.digest,updated.digest)
+  assert.equal((await call('wiki_query','read',{source_id:current.source_id,digest:current.digest})).content,'Second text.')
+})
+
 test('manual extraction requires genuine coverage and only publishes unreviewed findings', async t => {
   const {call,db} = await fixture(t)
   assert.equal(tools.find(t=>t.name==='wiki_query').annotations.readOnlyHint,true)

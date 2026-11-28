@@ -1,20 +1,18 @@
-# DeepSeek Harness 研究经验库
+# 研究经验库 · DeepSeek Harness、Codex 与 Antigravity
 
-把论文、笔记和选中的 AI 问答整理成一个可检索的本地 Wiki。围绕一个研究问题，你可以找出库里有哪些相关论文、用了哪些方法、各自得出了什么结论。每条提炼出的发现都能回查原文。
+把论文、笔记和选中的 AI 问答保存在本机。用自己的话找相关论文，查看结论对应的原句和实验条件，或把验证过的做法保存成经验卡。同一台电脑上的三个客户端可以共用已有资料库，都能在可写会话中添加、修改和删除来源。
 
-- **找相关论文。** 在已导入的论文中用中文描述研究问题，查看匹配的英文或中文片段。
-- **读证据和分歧。** 查看结论的原句、来源和实验条件，沿着关系图浏览论文、问题和方法。
-- **分批处理。** 可以先登记整批资料，再逐段提炼。暂停后可从已保存的位置继续。
+| 你使用的客户端 | 打开后能做什么 | 下载安装包 |
+| --- | --- | --- |
+| DeepSeek Harness（DSH） | 从侧栏「研究经验库」浏览资料、核对证据，在「任务」里批量提炼或建立索引 | [DSH 0.6.0 · TGZ](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.6.0/dsh-research-wiki-0.6.0.tgz) |
+| Codex | 在对话中说「打开研究经验库」，用面板翻阅资料、搜索原文和查看关系图 | [Codex 0.2.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/codex-v0.2.0/research-wiki-codex-0.2.0.zip) |
+| Antigravity（反重力） | 在对话里查找资料、读取原文、保存笔记或更新来源 | [Antigravity 0.1.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.1.0/research-wiki-antigravity-0.1.0.zip) |
 
-- **管理课题和经验。** 用主张台账核对论文和草稿，在经验卡中保留失败、修复与实际验证的原始记录。
+## 安装和第一次使用
 
-## Antigravity（反重力）
+### DeepSeek Harness
 
-下载 [Antigravity 0.1.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.1.0/research-wiki-antigravity-0.1.0.zip) 并解压。在包含 `research-wiki` 文件夹的目录运行 `agy plugin install ./research-wiki`，然后打开新对话，输入「用研究经验库列出资料数量」。插件可以查询原文、添加或修改资料、按来源编号删除。Windows 上默认与同一账户下的 DSH 共用本机 SQLite 库。使用自定义数据库时，请将 MCP 环境变量 `DSH_RESEARCH_WIKI_DB` 设为 DSH 正在使用的文件绝对路径。[安装与使用说明](ports/antigravity/README.md)
-
-## 安装和上手
-
-**环境要求。** 版本 `0.6.0` 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。
+**环境要求。** DSH 插件 0.6.0 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。
 
 1. 从 [GitHub Releases](https://github.com/w-tong2004/dsh-research-wiki/releases/tag/v0.6.0) 下载 `dsh-research-wiki-0.6.0.tgz`。
 2. 在 DeepSeek Harness Desktop 中打开 **插件 → 添加插件**，选择本地安装包并启用。左侧导航会出现 **研究经验库**。
@@ -23,13 +21,47 @@
 
 **导入 PDF。** 有文本层的 PDF 优先使用 PyMuPDF4LLM 生成 Markdown，保留物理页码、可识别的标题和表格。解析器不可用时会尝试 pypdf。图片扫描件须先做 OCR。旧资料沿用已经保存的文本和证据偏移，可以在来源页打开目录。
 
-插件优先选用 DSH 配套的 Python。要指定其他解释器，可设置插件配置项 `python` 或环境变量 `DSH_RESEARCH_WIKI_PYTHON`。下文 PowerShell 命令在插件源码或安装包解压后的 `package` 目录运行。
+插件优先选用 DSH 配套的 Python。要指定其他解释器，可设置插件配置项 `python` 或环境变量 `DSH_RESEARCH_WIKI_PYTHON`。下文安装本地模型的 PowerShell 命令在仓库根目录或 DSH 安装包解压后的 `package` 目录运行。
+
+### Codex
+
+准备 Node.js 22+、Python 3.10+ 和支持本地插件的 Codex CLI。已安装 DSH 配套 Python 时，插件会优先使用它。解压 Codex ZIP，在包含 `.agents/plugins/marketplace.json` 的外层目录打开 PowerShell，执行以下命令。
+
+```powershell
+codex plugin marketplace add (Get-Location).Path
+codex plugin add research-wiki@research-wiki-local
+```
+
+打开 Codex 新对话，输入 **打开研究经验库**。待提炼资料点标题即可读原文，已发布资料先显示证据，再点「阅读来源原文」。支持 MCP Apps 的桌面版本可显示交互面板，工具还会提供本机浏览链接。添加、修改或删除资料时，在对话里说明要操作的内容和来源。[Codex 使用说明](ports/codex/README.md)
+
+### Antigravity（反重力）
+
+准备 Node.js 22+ 和 Python 3.10+。解压 Antigravity ZIP，保留整个 `research-wiki` 文件夹，里面应有 `plugin.json`、`mcp_config.json` 和 `server.mjs`。如果已安装 Antigravity CLI，在包含这个文件夹的上一级目录执行以下命令。
+
+```powershell
+agy plugin validate ./research-wiki --strict
+agy plugin install ./research-wiki
+agy plugin list --json
+```
+
+也可以把整个插件目录放到 `~/.gemini/config/plugins/research-wiki/` 供所有项目使用，或放到当前项目的 `.agents/plugins/research-wiki/`。重新打开项目，在 **Customizations → Installed** 查看插件。在新对话中说 **用研究经验库列出资料数量，再读一篇的原文**。这个版本用对话工具呈现结果。[Antigravity 使用说明](ports/antigravity/README.md)
+
+## 三个客户端共用已有资料库
+
+在同一台 Windows 电脑、同一用户账户下，默认数据库文件是 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。按默认配置安装后即可使用其中的已有资料。如果 DSH 已设置 `libraryPath`，请把 Codex 与 Antigravity 的 MCP 服务环境变量 `DSH_RESEARCH_WIKI_DB` 都设为这个文件的绝对路径，再重新加载服务。DSH 优先采用 `libraryPath`，其次采用 `DSH_RESEARCH_WIKI_DB`。
+
+**用一条临时笔记验证共享。** 在三个客户端各开一个可写会话。
+
+1. 在 DSH 里说：“保存一条临时测试笔记，正文是‘跨端核验第一版’，只登记原文，给我一个新的来源编号。”
+2. 把编号给 Codex：“读出这个来源的原文，把正文改成‘跨端核验第二版’，沿用这个编号。”
+3. 把同一个编号给 Antigravity：“读出这个来源现在的原文。”看到“第二版”后，再让它删除这条测试笔记。
+4. 回到 DSH 刷新资料列表，或在 Codex 用编号再查一次，即可核对删除结果。这次删除会同时反映在三个客户端，原始导入文件保留在磁盘上。
 
 ## 数据与模型
 
-- **本地保存。** 安装包只包含插件代码和说明。导入的原文、提炼结果和进度保存在本机 SQLite 数据库。
-- **模型调用。** 仅登记、关键词检索以及安装模型后的本地语义检索都不需要云端提炼。提炼、复核和分歧分析会调用模型。选用云端模型时，参与处理的片段会发给该模型提供方。
-- **指定模型。** 提炼和复核默认使用会话所选模型。也可以在插件配置里设置 `extractionModel`，填入 `provider` 和 `model`。分歧分析使用会话模型。
+- **本地保存。** 三个安装包均不含个人数据库、论文、笔记或模型权重。导入的原文、提炼结果和进度保存在本机 SQLite 中。在 Codex 或 Antigravity 中请求的摘录会进入当前模型的对话上下文。
+- **模型调用。** 登记、浏览原文和关键词检索可直接使用。需要本地语义检索与重排时，再按下方步骤安装模型。DSH 的自动提炼、复核和分歧分析会调用模型。选用云端模型时，参与处理的片段会发给该模型提供方。
+- **DSH 指定模型。** 提炼和复核默认使用会话所选模型。也可以在插件配置里设置 `extractionModel`，填入 `provider` 和 `model`。分歧分析使用会话模型。
 
 ## 在 Harness 主窗口浏览
 
@@ -63,7 +95,7 @@ $wikiPython = Join-Path $env:USERPROFILE '.dsh/dsh-runtimes/dsh-primary-runtime/
 
 **第三步，回到原文。**「找相关论文」限定论文类型。顶部搜索结果中的「混合检索」还会搜索笔记、对话、轨迹和范例。检索分别考虑文档摘要、证据卡和章节片段，再按各路排名融合词项、向量和图谱候选。检索结果会列出实际命中的通道。模型或向量索引缺失时仍可查看关键词结果。点击命中可打开对应版本的原文，重排得分只表示相关性。
 
-## 在对话中管理资料
+## DSH 对话示例
 
 | 想做的事 | 可以对 Harness 说 |
 | --- | --- |
@@ -78,7 +110,7 @@ $wikiPython = Join-Path $env:USERPROFILE '.dsh/dsh-runtimes/dsh-primary-runtime/
 
 ## 本地库如何更新
 
-默认数据库在 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。配置项 `libraryPath` 或环境变量 `DSH_RESEARCH_WIKI_DB` 可以指定其他绝对路径。升级后沿用原库，首次写入时把 SQLite 结构迁移到 v2。语义索引由索引任务单独建立。大库首次迁移可能耗时。SQLite 使用 WAL 时，运行中备份请使用 SQLite 的 `.backup` 或 Python 的 `Connection.backup()`，它们会包含尚在 WAL 中的已提交内容。
+DSH 升级后沿用原库，首次写入时把 SQLite 结构迁移到 v2。语义索引由索引任务单独建立。大库首次迁移可能耗时。SQLite 使用 WAL 时，运行中备份请使用 SQLite 的 `.backup` 或 Python 的 `Connection.backup()`，它们会包含尚在 WAL 中的已提交内容。
 
 - **导入与去重。** 目录同步每页默认扫描 40 个文件。用返回的 `next_cursor` 翻页，翻页期间新出现且排在游标之前的文件在下轮扫描发现。可识别的改名和逐字节相同的副本沿用同一来源。文件信息无法可靠判断或指定 `verify: true` 时，会核验文件字节。已完成且内容未变的来源跳过模型提炼。
 - **中断与续读。** 每段独立保存进度。只有通过引文定位与字段检查的候选才送去模型复核。无候选段记录覆盖情况，未通过检查或复核的候选可在分段进度里看原因。默认一次导入或同步最多处理三个片段，剩余资料可用任务页续跑。`extract: false` 只登记原文。
@@ -93,9 +125,21 @@ $wikiPython = Join-Path $env:USERPROFILE '.dsh/dsh-runtimes/dsh-primary-runtime/
 
 在 **研究分歧 → 打开论文分歧扫描任务** 可按篇扫描已有论文。任务可暂停，已扫描的论文版本会保留进度。若模型调用中断，已经发布的论文仍可检索，未核对完成的论文可以续跑。也可在问题页点击 **用模型分析分歧** 指定问题。自动发现的相反方向只保存为待复核候选，要升级为“可比且方向相反”，需逐项对照数据或任务、指标、基线、预算。来源改版、移除或证据复核被推翻后，相关分歧会显示为需要重新检查。
 
-## 工具与验证
+## 从源码构建 Codex 和 Antigravity 版
 
-默认注册五个工具。每个工具可用 `{"action":"help"}` 查看完整参数。聊天中直接描述要做的事即可。
+在仓库根目录运行以下命令。要重建已发布的安装包内容，先检出对应的 Git 标签，Codex 版为 `codex-v0.2.0`，Antigravity 版为 `antigravity-v0.1.0`。日常开发可使用主分支。
+
+```powershell
+npm ci --prefix ports
+npm test --prefix ports
+node ports/build.mjs
+```
+
+主分支构建会生成 `dist/local-ports/codex/` 和 `dist/local-ports/antigravity/` 两个可直接安装的目录。构建目标须是尚未创建的目录。如果已构建过，可改用新路径，例如 `node ports/build.mjs dist/local-ports-next`。
+
+## DSH 工具与验证
+
+DSH 默认注册五个工具。每个工具可用 `{"action":"help"}` 查看完整参数。聊天中直接描述要做的事即可。
 
 | 工具 | 常用操作 |
 | --- | --- |

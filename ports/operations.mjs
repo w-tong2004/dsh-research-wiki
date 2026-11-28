@@ -41,7 +41,7 @@ const descriptions = {
 const actions = {
   wiki_query: {
     status: op('List documents and extraction counts.', rows),
-    search: op('Keyword search. include_raw also matches exact text in saved sources.', { query, limit, include_raw: bool }, ['query']),
+    search: op('Keyword search. include_raw matches exact text and include_titles matches current titles, including pending sources.', { query, limit, include_raw: bool, include_titles: bool }, ['query']),
     hybrid_search: op('Rank sources, evidence and experience cards with available local models and graph signals.', { query, limit: integer(1,50), source_id: id, rerank: bool }, ['query']),
     discover: op('Find imported papers. Uses the existing index and keyword fallback.', { query, limit: integer(1,50) }, ['query']),
     read: op('Read a versioned passage. For extraction, copy offset, end_offset and receipt from this result.', { ...revision, offset, limit: integer(1,120000), natural: bool }, ['source_id']),
