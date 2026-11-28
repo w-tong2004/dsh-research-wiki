@@ -8,6 +8,10 @@
 
 - **管理课题和经验。** 用主张台账核对论文和草稿，在经验卡中保留失败、修复与实际验证的原始记录。
 
+## Antigravity（反重力）
+
+下载 [Antigravity 0.1.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.1.0/research-wiki-antigravity-0.1.0.zip) 并解压。在包含 `research-wiki` 文件夹的目录运行 `agy plugin install ./research-wiki`，然后打开新对话，输入「用研究经验库列出资料数量」。插件可以查询原文、添加或修改资料、按来源编号删除。Windows 上默认与同一账户下的 DSH 共用本机 SQLite 库。使用自定义数据库时，请将 MCP 环境变量 `DSH_RESEARCH_WIKI_DB` 设为 DSH 正在使用的文件绝对路径。[安装与使用说明](ports/antigravity/README.md)
+
 ## 安装和上手
 
 **环境要求。** 版本 `0.6.0` 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。

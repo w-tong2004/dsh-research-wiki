@@ -244,9 +244,16 @@ def source_path(db: str, source_id: str) -> dict | None:
         return _file_registration(conn, "source_id", source_id) if conn else None
 
 
+def _check_expected_digest(previous, expected_digest):
+    if expected_digest is not None:
+        expected = _digest(expected_digest)
+        if not previous or previous["digest"] != expected:
+            raise ValueError("source is missing or its digest has changed; read the current source before retrying")
+
+
 def put(db: str, source_id: str, kind: str, title: str, content: str, digest: str,
         file_info: dict | None = None, page_ranges: list[dict] | None = None, *,
-        connection: sqlite3.Connection | None = None) -> dict:
+        connection: sqlite3.Connection | None = None, expected_digest: str | None = None) -> dict:
     """Stage new text while keeping the most recently published snapshot queryable."""
     source_id = _text(source_id, "source_id")
     kind = _text(kind, "kind").strip()
@@ -286,6 +293,7 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
             if "expected_stamp" in file_info and current_stamp not in (expected_stamp, stamp):
                 raise ValueError("file registration changed while importing; retry the import")
         previous = _metadata(conn, source_id)
+        _check_expected_digest(previous, expected_digest)
         changed = previous is None or previous["digest"] != digest
         if changed:
             revisions.preserve_publication(conn, source_id)
@@ -607,9 +615,11 @@ def review(db: str, source_id: str, digest: str, ordinal: int, status: str, reas
         return entry_at(conn, source_id, digest, ordinal)
 
 
-def remove(db: str, source_id: str) -> bool:
+def remove(db: str, source_id: str, *, expected_digest: str | None = None) -> bool:
     source_id = _text(source_id, "source_id")
     with _connection(db, write=True) as conn:
+        if expected_digest is not None:
+            _check_expected_digest(_metadata(conn, source_id) if conn else None, expected_digest)
         if not conn:
             return False
         conn.execute("UPDATE tracked_files SET excluded = 1 WHERE source_id = ?", (source_id,))

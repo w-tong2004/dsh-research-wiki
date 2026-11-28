@@ -63,6 +63,7 @@ const tools = {
       kind,
       title: text('Optional source title.'),
       content: text('Original text or selected transcript. Requires a stable source_id. Provide either content or path.'),
+      expected_digest: text('For an inline update, require the current source digest to match the version you read.'),
       ...extractionOptions,
     }),
     mutates: true,
@@ -139,7 +140,7 @@ const tools = {
   },
   remove: {
     description: 'Remove a wiki source and its extracted entries when the user requests it. The original file remains on disk. Harness asks the user for one-time approval before deletion.',
-    args: object({ source_id: sourceId }, ['source_id']),
+    args: object({ source_id: sourceId, expected_digest: digest }, ['source_id']),
     mutates: true,
   },
   status: {

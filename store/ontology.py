@@ -3,11 +3,14 @@
 from collections import Counter, defaultdict
 import json
 import math
+import os
 import random
 import sys
 
 from . import embedding, knowledge, library
 from .cancellation import check_cancelled
+
+_CONCEPT_VECTOR_CACHE = {}
 
 
 def install(conn):
@@ -80,15 +83,36 @@ def _vectors(db, texts, *, query=None):
     cached = {}
     with library._connection(db) as conn:
         if conn and library._has_table(conn, "wiki_concept_vectors"):
-            wanted = set(texts)
-            for label, blob, terms in conn.execute(
-                "SELECT label,dense,sparse FROM wiki_concept_vectors WHERE model=?", (model,)
-            ):
-                if label in wanted:
-                    cached[label] = (
-                        np.frombuffer(blob, dtype="<f4"),
-                        {int(k): v for k, v in json.loads(terms).items()},
-                    )
+            row_count = conn.execute(
+                "SELECT count(*) FROM wiki_concept_vectors WHERE model=?", (model,)
+            ).fetchone()[0]
+            if row_count:
+                try:
+                    st = os.stat(db)
+                    db_key = (db, st.st_ctime_ns, st.st_ino, model)
+                except OSError:
+                    db_key = None
+                mem = _CONCEPT_VECTOR_CACHE.get(db_key) if db_key else None
+                if mem is None or mem[0] != row_count:
+                    items = dict(mem[1]) if mem and mem[0] < row_count else {}
+                    for label, blob, terms in conn.execute(
+                        "SELECT label,dense,sparse FROM wiki_concept_vectors WHERE model=?", (model,)
+                    ):
+                        if label not in items:
+                            items[label] = (
+                                np.frombuffer(blob, dtype="<f4").copy(),
+                                {int(k): v for k, v in json.loads(terms).items()},
+                            )
+                    mem = (row_count, items)
+                    if db_key:
+                        if len(_CONCEPT_VECTOR_CACHE) >= 8:
+                            _CONCEPT_VECTOR_CACHE.clear()
+                        _CONCEPT_VECTOR_CACHE[db_key] = mem
+                store_items = mem[1]
+                for label in texts:
+                    hit = store_items.get(label)
+                    if hit is not None:
+                        cached[label] = hit
     pending = [label for label in (texts if query is None else [query]) if label not in cached]
     if query is not None and not cached:
         return None

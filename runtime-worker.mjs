@@ -15,11 +15,13 @@ export function defaultPython() {
 }
 
 const readActions = new Set(['read', 'progress', 'status', 'page', 'graph', 'compare', 'search',
-  'batch_overview', 'index_status', 'disagreement_overview', 'list_aliases', 'list_disagreements', 'read_disagreement', 'sections'])
+  'batch_overview', 'index_status', 'disagreement_overview', 'list_aliases', 'list_disagreements', 'read_disagreement', 'sections',
+  'vocabulary', 'ontology_suggest', 'prepare_candidates'])
 
 export function createWorkerRuntime(options) {
+  const readerCount = Math.max(2, options?.readers ?? 2)
   const writer = createLane(options)
-  const readers = [createLane(options), createLane(options)]
+  const readers = Array.from({ length: readerCount }, () => createLane(options))
   return {
     run(action, args, signal) {
       const lane = readActions.has(action) && !args?.output_path

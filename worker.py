@@ -132,18 +132,29 @@ def import_file(db, args, *, from_sync=False):
             return {**files.register(*params, document=document), "path": str(path)}
 
 
-def import_source(db, args):
+def import_source(db, args, *, create_or_replay=False):
     if "path" in args and "content" in args:
         raise ValueError("Supply exactly one of path or content")
     if "path" in args:
+        if create_or_replay:
+            raise ValueError("This operation registers inline content only")
+        if "expected_digest" in args:
+            raise ValueError("expected_digest is supported on inline source updates")
         return import_file(db, args)
     sid = text_arg(args.get("source_id"), "source_id")
     content = text_arg(args.get("content"), "content")
-    previous = library.get_source_metadata(db, sid)
-    title = text_arg(args.get("title") or (previous and previous["title"]) or sid, "title")
-    kind = select_kind(args.get("kind") or (previous and previous["kind"]) or "note")
-    meta = library.put(db, sid, kind, title, content, digest(content))
-    return ingest_result(meta, "added" if previous is None else ("updated" if meta["changed"] else "unchanged"))
+    content_digest = digest(content)
+    with library._connection(db, write=True, create=True) as conn:
+        previous = library._metadata(conn, sid)
+        title = text_arg(args.get("title") or (previous and previous["title"]) or sid, "title")
+        kind = select_kind(args.get("kind") or (previous and previous["kind"]) or "note")
+        metadata_changed = previous is not None and (kind, title) != (previous["kind"], previous["title"])
+        if create_or_replay and previous and (previous["digest"] != content_digest or metadata_changed):
+            raise ValueError("source_id already exists; read the source and pass its expected_digest to update it")
+        expected = args.get("expected_digest")
+        meta = library.put(db, sid, kind, title, content, content_digest, connection=conn, expected_digest=expected)
+        changed = meta["changed"] or (expected is not None and metadata_changed)
+        return ingest_result(meta, "added" if previous is None else ("updated" if changed else "unchanged"))
 
 
 def ordinary_path(path):
@@ -293,6 +304,8 @@ def dispatch(request):
         return prepare_candidates(**args)
     if action == "import":
         return import_source(db, args)
+    if action == "import_if_absent":
+        return import_source(db, args, create_or_replay=True)
     if action == "sync":
         return sync(db, args)
     if action == "discover":
@@ -319,7 +332,7 @@ def dispatch(request):
         }
         return operations[action](db, **args)
     if action == "remove":
-        return {"removed": library.remove(db, args["source_id"])}
+        return {"removed": library.remove(db, args["source_id"], expected_digest=args.get("expected_digest"))}
     if action == "graph":
         result = library.graph(db, args.get("query", ""), args.get("limit", 100))
         if args.get("output_path"):
