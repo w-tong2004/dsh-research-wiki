@@ -353,12 +353,12 @@ def _combine(conn, lexical, dense, limit):
 
 def build_index(db, *, batch_size=32, encoder=None):
     """Advance one resumable batch without a query or an LLM call."""
-    from . import embedding
+    if encoder is None or hasattr(encoder, "encode_hybrid"):
+        return build_hybrid_index(db, batch_size, encoder)
     with library._connection(db) as conn:
         initial = _coverage(conn, None)
     if initial["complete"]:
         return initial
-    encoder = encoder or embedding.get_encoder()
     _extend(db, encoder, library._integer(batch_size, "batch_size", 1, 128))
     with library._connection(db) as conn:
         return _coverage(conn, _key(encoder))
@@ -384,6 +384,21 @@ def discover(db, query, limit=12, *, build=True, batch_size=32, encoder=None):
     model = vector = None
     try:
         encoder = encoder or embedding.get_encoder()
+        if hasattr(encoder, "encode_hybrid"):
+            from . import hybrid_search
+            count = build_hybrid_index(db, batch_size, encoder)["indexed_this_call"] if build else 0
+            hybrid = hybrid_search.search(db, query, limit, encoder=encoder, paper_only=True)
+            coverage = dict(hybrid["coverage"])
+            coverage["complete"] = coverage["total_papers"] == coverage["indexed_papers"]
+            for hit in hybrid["hits"]:
+                if any(branch in hit["match"] for branch in ("dense_span", "document", "dense_card")):
+                    hit["match"].append("semantic")
+                hit["similarity"] = None
+                if hit["evidence_quote"]:
+                    hit["passage"] = hit["evidence_quote"]
+            return {**result, "papers": hybrid["hits"], "model": hybrid["model"], "detail": hybrid["detail"],
+                    "coverage": coverage, "semantic_available": hybrid["semantic_available"],
+                    "indexed_this_call": count, "channels": hybrid["channels"], "reranker": hybrid["reranker"]}
         model = _key(encoder)
         result["model"] = encoder.model_id
         if build:
@@ -404,3 +419,13 @@ def discover(db, query, limit=12, *, build=True, batch_size=32, encoder=None):
     if result["semantic_available"] and not coverage["complete"]:
         result["detail"] = "语义索引尚未覆盖全部论文，当前显示已索引片段和关键词候选。"
     return result
+
+
+def build_hybrid_index(db, batch_size=32, encoder=None):
+    from . import hybrid_index
+    return hybrid_index.build(db, batch_size, encoder)
+
+
+def search(db, query, limit=12, *, encoder=None, graph_rank=None, rerank=True, source_id=None):
+    from . import hybrid_search
+    return hybrid_search.search(db, query, limit, encoder=encoder, graph_rank=graph_rank, rerank=rerank, source_id=source_id)

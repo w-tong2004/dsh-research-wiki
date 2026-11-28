@@ -15,13 +15,13 @@ class MultilingualPaperDiscovery(unittest.TestCase):
     def test_long_cjk_passages_cover_original_text_without_tokenizer_truncation(self):
         from store import embedding, library, semantic
         encoder = embedding.get_encoder()
-        body = "漢！" * 701
+        body = "漢！" * 950
         with TemporaryDirectory() as folder:
             db = str(Path(folder) / "cjk.sqlite3")
             worker.import_source(db, {"source_id": "cjk", "kind": "paper", "content": body})
             self.assertTrue(semantic.build_index(db, encoder=encoder)["complete"])
             with library._connection(db) as conn:
-                spans = conn.execute("SELECT start,stop FROM discovery_spans WHERE start>=0 ORDER BY start").fetchall()
+                spans = conn.execute("SELECT start_offset,end_offset FROM bge_chunks WHERE level=2 ORDER BY start_offset").fetchall()
             self.assertGreater(len(spans), 1)
             end = 0
             for i, (start, stop) in enumerate(spans):
@@ -30,7 +30,7 @@ class MultilingualPaperDiscovery(unittest.TestCase):
                 else:
                     self.assertEqual(start, 0)
                 self.assertGreater(stop, end)
-                self.assertFalse(encoder._tokenizer.encode("passage: " + body[start:stop]).overflowing)
+                self.assertFalse(encoder.tokenizer.encode(body[start:stop]).overflowing)
                 end = stop
             self.assertEqual(end, len(body))
 

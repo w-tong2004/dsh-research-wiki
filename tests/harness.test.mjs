@@ -47,7 +47,7 @@ function mount(folder, db, counts) {
     inject(services, install) { if (services.includes('tools')) install(this) },
     tools: { register(t) { tools.set(t.name, t) } }, llm,
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: folder }) },
-  }, { libraryPath: db })
+  }, { libraryPath: db, legacyTools: true })
   const exec = { agent: { options: { provider: 'fixture', model: 'controlled' }, session: {} }, signal: new AbortController().signal }
   return (action, args) => tools.get('research_wiki_'+action).execute(args, exec)
 }
@@ -69,7 +69,7 @@ test('the native browser reads the local library and exposes paper discovery', a
           handle = route.fetch
         } } } })
       },
-    }, { libraryPath: db })
+    }, { libraryPath: db, legacyTools: true })
     const request = async (action, args) => {
       const body = JSON.stringify({ type: 'client-request', method: 'research-wiki/read', rpcId: 'test', payload: { action, args } })
       const response = await handle(new Request('http://localhost/api/research-wiki/read', { method: 'POST', body }))

@@ -9,11 +9,13 @@ import stat
 import sys
 import tempfile
 
-from store import files, knowledge, library
+from collections import deque
+from time import monotonic
+from store import cancellation, files, knowledge, library
 
 
 SUPPORTED = {".pdf", ".md", ".markdown", ".txt"}
-TYPES = {"paper", "chat", "note"}
+TYPES = {"paper", "chat", "note", "trajectory", "exemplar"}
 
 
 def text_arg(value, name):
@@ -31,7 +33,7 @@ def absolute(value, name):
 
 def select_kind(value):
     if value not in TYPES:
-        raise ValueError("kind must be paper, chat or note")
+        raise ValueError("kind must be paper, chat, note, trajectory or exemplar")
     return value
 
 
@@ -40,6 +42,11 @@ def digest(content):
 
 
 def pdf_text(stream):
+    from store import pdf_ast
+    return pdf_ast.pdf_text(stream, _legacy_pdf_text)
+
+
+def _legacy_pdf_text(stream):
     # A private installation supports Desktop without changing its Python environment.
     base = os.environ.get("LOCALAPPDATA") if os.name == "nt" else os.environ.get("XDG_DATA_HOME")
     base = Path(base) if base else Path.home() / ".local" / "share"
@@ -204,6 +211,7 @@ def sync(db, args):
     items = []
     counts = {key: 0 for key in ("added", "updated", "unchanged", "moved", "duplicate", "excluded", "errors")}
     for path in batch:
+        cancellation.check_cancelled()
         try:
             item = import_file(db, {"path": str(path), "kind": args.get("kind"), "verify": verify}, from_sync=True)
             counts[item["change"]] += 1
@@ -250,6 +258,36 @@ def dispatch(request):
     action, args = request["action"], request.get("args", {})
     if not isinstance(args, dict):
         raise ValueError("args must be an object")
+    if action.startswith("experience_"):
+        from store import experience
+        return experience.dispatch(db, action, args)
+    if action.startswith("ccfa_"):
+        from store import ccfa_builtin
+        return ccfa_builtin.dispatch(db, action, args)
+    if action == "hybrid_search":
+        from store.semantic import search
+        return search(db, **args)
+    if action == "sections":
+        from store.pdf_ast import sections
+        return sections(db, **args)
+    if action == "paths":
+        from store.graph_search import search
+        return search(db, **args)
+    if action == "vocabulary" and "query" in args:
+        from store.ontology import vocabulary
+        return vocabulary(db, **args)
+    if action == "communities":
+        from store.ontology import communities
+        return communities(db, **args)
+    if action == "ontology_align":
+        from store.ontology import align
+        return align(db, **args)
+    if action in {"ontology_suggest", "ontology_rebuild"}:
+        from store import ontology
+        return (ontology.suggest if action == "ontology_suggest" else ontology.rebuild)(db, **args)
+    if action in {"compile_wiki", "wiki_lint"}:
+        from store import wiki_compiler
+        return (wiki_compiler.compile_wiki if action == "compile_wiki" else wiki_compiler.lint)(db, **args)
     if action == "prepare_candidates":
         from store.extraction import prepare_candidates
         return prepare_candidates(**args)
@@ -260,9 +298,13 @@ def dispatch(request):
     if action == "discover":
         from store.semantic import discover
         return discover(db, **args)
+    if action == "index_status":
+        from store import embedding, hybrid_index
+        with library._connection(db) as conn:
+            return hybrid_index.coverage(conn, hybrid_index._model_key(embedding.default_model_id(), 1024))
     if action == "index_batch":
-        from store.semantic import build_index
-        return build_index(db)
+        from store.semantic import build_hybrid_index
+        return build_hybrid_index(db)
     if action in {"batch_overview", "batch_targets", "batch_failure"}:
         from store import batch
         operation = {"batch_overview": batch.overview, "batch_targets": batch.targets, "batch_failure": batch.record_failure}
@@ -319,21 +361,94 @@ def handle_request(raw):
     return response
 
 
+class ProtocolInput:
+    """The host sends at most one active RPC. Poll for cancellation at safe points."""
+    def __init__(self, max_bytes):
+        self.max_bytes = max_bytes
+        self.fd = sys.stdin.fileno()
+        self.buffer = bytearray()
+        self.queued = deque()
+        self.eof = False
+        if os.name == "nt":
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+            self.handle = msvcrt.get_osfhandle(self.fd)
+            self.available = wintypes.DWORD()
+            self.peek = ctypes.WinDLL("kernel32", use_last_error=True).PeekNamedPipe
+            self.peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                  ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+            self.peek.restype = wintypes.BOOL
+
+    def ready(self):
+        if os.name == "nt":
+            import ctypes
+            return self.peek(self.handle, None, 0, None, ctypes.byref(self.available), None) and self.available.value
+        import select
+        return bool(select.select([self.fd], [], [], 0)[0])
+
+    def frame(self, blocking):
+        while True:
+            end = self.buffer.find(10)
+            if end > self.max_bytes or (end < 0 and len(self.buffer) > self.max_bytes):
+                raise ValueError("Wiki request exceeds the input limit")
+            if end >= 0:
+                frame = bytes(self.buffer[:end])
+                del self.buffer[:end + 1]
+                return frame
+            if self.eof or (not blocking and not self.ready()):
+                return None
+            chunk = os.read(self.fd, 65536)
+            if not chunk:
+                self.eof = True
+                if self.buffer:
+                    raise ValueError("Incomplete worker request")
+                return None
+            self.buffer.extend(chunk)
+
+    def cancel_probe(self, request_id):
+        stopped = False
+        checked = 0.0
+        def probe():
+            nonlocal stopped, checked
+            now = monotonic()
+            if not stopped and now - checked > 0.025:
+                checked = now
+                while (frame := self.frame(False)) is not None:
+                    message = json.loads(frame.decode("utf-8-sig"))
+                    if "cancel" in message:
+                        stopped |= message["cancel"] == request_id
+                    elif len(self.queued) < 64:
+                        self.queued.append(frame)
+                    else:
+                        raise ValueError("Too many waiting requests")
+            return stopped
+        return probe
+
+
 def serve():
     max_bytes = 16 * 1024 * 1024
-    while frame := sys.stdin.buffer.readline(max_bytes + 2):
-        if len(frame) > max_bytes + 1 or not frame.endswith(b"\n"):
-            # The stream is no longer synchronized. The caller can start a new worker.
-            return 1
-        response = handle_request(frame)
+    stream = ProtocolInput(max_bytes)
+    while True:
+        frame = stream.queued.popleft() if stream.queued else stream.frame(True)
+        if frame is None:
+            return 0
+        message = json.loads(frame.decode("utf-8-sig"))
+        if "cancel" in message:
+            continue
+        cancellation.bind(stream.cancel_probe(message.get("id")))
+        try:
+            cancellation.check_cancelled()
+            response = handle_request(frame)
+        except InterruptedError as error:
+            response = {"id": message.get("id"), "ok": False, "error": str(error)}
+        finally:
+            cancellation.bind(None)
         encoded = json.dumps(response, ensure_ascii=False).encode("utf-8")
         if len(encoded) > max_bytes:
-            error = {"id": response.get("id"), "ok": False,
-                     "error": "Wiki response exceeds the worker output limit. Try a smaller page."}
-            encoded = json.dumps(error).encode("utf-8")
-        sys.stdout.buffer.write(encoded + b"\n")
+            encoded = json.dumps({"id": message.get("id"), "ok": False, "error": "Wiki response exceeds the worker output limit. Try a smaller page."}).encode()
+        sys.stdout.buffer.write(encoded + bytes([10]))
         sys.stdout.buffer.flush()
-    return 0
 
 
 if __name__ == "__main__":

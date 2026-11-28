@@ -33,7 +33,7 @@ test('panel tasks enforce session policy, pause, persist failed revisions and re
     } },
   }
   t.after(async () => { dispose(); await rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }) })
-  const config = { libraryPath: join(folder, 'data.sqlite3'), extractionModel: { provider: 'fixture', model: 'extract-only' } }
+  const config = { legacyTools: true, libraryPath: join(folder, 'data.sqlite3'), extractionModel: { provider: 'fixture', model: 'extract-only' } }
   const mount = () => apply(ctx, config)
   mount()
   const exec = { agent, signal: new AbortController().signal }
@@ -75,7 +75,10 @@ test('panel tasks enforce session policy, pause, persist failed revisions and re
   assert.deepEqual([status.processed, status.pending, status.failed], [1, 0, 0])
   assert.deepEqual(calls, ['bad', 'good', 'bad'])
   assert.equal((await control('index')).ok, true)
-  assert.equal((await finished()).coverage.total_papers, 0)
+  const indexed = await finished()
+  assert.equal(indexed.coverage.total_sources, 2)
+  assert.equal(indexed.coverage.total_papers, 0)
+  assert.ok(indexed.phase === 'done' || (indexed.phase === 'error' && indexed.coverage.available === false))
   assert.equal(calls.length, 3)
   await put('pause')
   block = true
@@ -88,5 +91,6 @@ test('panel tasks enforce session policy, pause, persist failed revisions and re
   assert.deepEqual([status.phase, status.pending, status.failed], ['paused', 1, 0])
   block = false; policy = 'workspace-write'
   assert.equal((await control('extract')).ok, true)
-  assert.equal((await finished()).pending, 0)
+  const final = await finished()
+  assert.equal(final.pending, 0, JSON.stringify(final))
 })

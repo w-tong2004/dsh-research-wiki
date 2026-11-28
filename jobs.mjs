@@ -2,14 +2,17 @@ import { analyzePaper, processSource } from './processor.mjs'
 
 // One background run per mounted library. Only completed passages and failed revisions
 // are durable; a new host process waits for an explicit start before calling a model.
-export function createJobs(runtime, extractionRoute) {
+export function createJobs(runtime, extractionRoute, auditRoute) {
   let controller
   let state = { phase: 'idle', operation: null, processed: 0, errors: 0 }
 
   async function overview(signal) {
+    // Capture the phase before reading counters: a terminal phase must reflect committed writes.
+    const snapshot = { ...state }
     const totals = await runtime.run('batch_overview', {}, signal)
     const disagreement_scan = await runtime.run('disagreement_overview', {}, signal)
-    return { ...totals, ...state, disagreement_scan }
+    const index = await runtime.run('index_status', {}, signal)
+    return { ...totals, ...snapshot, index, disagreement_scan }
   }
 
   async function work(operation, authorize, signal) {
@@ -21,6 +24,7 @@ export function createJobs(runtime, extractionRoute) {
     if (operation === 'index') {
       do {
         state.coverage = await run('index_batch', {})
+        if (!state.coverage.complete && state.coverage.available === false) throw new Error(state.coverage.detail || '请先安装本地检索模型。')
       } while (!state.coverage.complete)
       return
     }
@@ -65,7 +69,7 @@ export function createJobs(runtime, extractionRoute) {
               }
               return result
             }
-            progress = await processSource(step, llm, agent, deadline, source.source_id, 1, fixedRoute)
+            progress = await processSource(step, llm, agent, deadline, source.source_id, 3, fixedRoute, auditRoute)
           } while (progress.status !== 'ready')
           state.processed++
         } catch (error) {

@@ -1,9 +1,9 @@
 import { wikiStyles } from './style.mjs'
 import { compactGraph } from './graph.mjs'
 
-const TYPES = { paper: '论文', note: '笔记', chat: '问答', source: '来源', problem: '研究问题', method: '方法', claim: '发现', gap: '研究空白', entry: '证据', disagreement: '分歧' }
+const TYPES = { paper: '论文', note: '笔记', trajectory: '执行轨迹', exemplar: '范例', chat: '问答', source: '来源', problem: '研究问题', method: '方法', claim: '发现', gap: '研究空白', entry: '证据', disagreement: '分歧' }
 const STATE = { ready: '已发布', pending: '待提炼', pending_update: '新版待提炼', unreviewed: '尚未复核', supported: '引文支持', contradicted: '引文反驳', insufficient: '证据不足', candidate: '候选分歧', different_conditions: '条件不同', comparable_opposite: '可比且方向相反', insufficient_evidence: '证据不足', needs_review: '需要复核' }
-const PRIMARY = { sources: '资料', discover: '找相关论文', differences: '研究分歧', graph: '关系图', jobs: '任务' }
+const PRIMARY = { sources: '资料', discover: '找相关论文', differences: '研究分歧', graph: '关系图', hub: '课题与审计', cards: '范例与 Agent 经验', jobs: '任务' }
 const SIZE = 18
 const nf = new Intl.NumberFormat('zh-CN')
 const initial = { screen: 'sources', offset: 0 }
@@ -11,6 +11,16 @@ const initial = { screen: 'sources', offset: 0 }
 function payload(route) {
   const { screen, name, offset = 0, type, query } = route
   switch (screen) {
+    case 'hub': return ['ccfa_project', {}]
+    case 'ledger': return ['ccfa_claim', { project_id: name }]
+    case 'lint': return ['wiki_lint', { limit: 40 }]
+    case 'cards': return ['experience_list', { limit: 40 }]
+    case 'examples': return ['ccfa_exemplar', { limit: 40 }]
+    case 'card': return ['experience_resolve', { uri: name, level: 'L2' }]
+    case 'sections': return ['sections', { source_id: name, digest: route.digest }]
+    case 'communities': return ['communities', { label_type: type || 'problem', ...(name && { community: name }), limit: SIZE, offset }]
+    case 'paths': return ['paths', { query, limit: 12 }]
+    case 'hybrid': return ['hybrid_search', { query, limit: 18 }]
     case 'jobs': return null
     case 'sources': return ['status', { limit: SIZE, offset }]
     case 'page': return ['page', { page_type: type, name, limit: SIZE, offset }]
@@ -120,7 +130,7 @@ export function createWikiView(React, request, control) {
     }
     const active = data?.phase === 'running' || data?.phase === 'pausing'
     const phase = { running: '运行中', pausing: '正在暂停', paused: '已暂停', done: '已结束', error: '已中断' }[data?.phase]
-    const operation = { extract: '提炼资料', retry: '重试失败项', index: '论文索引', scan: '论文分歧扫描' }[data?.operation]
+    const operation = { extract: '提炼资料', retry: '重试失败项', index: '本地资料索引', scan: '论文分歧扫描' }[data?.operation]
     const scan = data?.disagreement_scan
     return h(React.Fragment, null,
       data && box('rw-counts', h('span', null, '待提炼 ', h('b', null, data.pending)),
@@ -128,7 +138,9 @@ export function createWikiView(React, request, control) {
       box('rw-evidence', h('h3', null, '批量提炼'), h('p', null, '使用配置的提炼模型或当前会话模型处理已导入的资料。关闭面板后会继续运行。'),
         button('续跑待提炼资料', () => act('extract'), 'rw-btn', { disabled: !data || active || sending || data.pending <= data.failed }),
         ' ', button('重试失败项', () => act('retry'), 'rw-btn', { disabled: !data?.failed || active || sending })),
-      box('rw-evidence', h('h3', null, '本地论文索引'), h('p', null, '为已导入论文建立语义索引，仅使用本地模型。'),
+      box('rw-evidence', h('h3', null, '本地资料索引'), h('p', null, '为已导入的资料、证据和经验卡建立索引。首次处理大库需要较长时间，可在完成部分索引后检索。'),
+        data?.index && h('p', { className:'rw-meta' }, '已完成 ' + data.index.indexed_sources + ' / ' + data.index.total_sources +
+          ' 份资料 · ' + data.index.indexed_passages + ' 个索引块'),
         button('仅建立索引', () => act('index'), 'rw-btn', { disabled: !data || active || sending })),
       box('rw-evidence', h('h3', null, '论文分歧扫描'),
         scan && h('p', null, '已扫描 ' + (scan.total - scan.remaining) + ' / ' + scan.total + ' 篇已发布论文。'),
@@ -138,7 +150,7 @@ export function createWikiView(React, request, control) {
         data.current && ' · ' + data.current,
         data.operation === 'scan' ? ' · 已核对 ' + (data.compared_pairs ?? 0) + ' 对证据，新增 ' + (data.new_disagreements ?? 0) + ' 条' :
           data.operation !== 'index' && ' · 完成 ' + data.processed + '，失败 ' + data.errors,
-        data.coverage && ' · 已建索引 ' + data.coverage.indexed_papers + '/' + data.coverage.total_papers + ' 篇'),
+        data.coverage && ' · 已建索引 ' + data.coverage.indexed_sources + '/' + data.coverage.total_sources + ' 份资料，' + data.coverage.indexed_passages + ' 个索引块'),
       active && button('暂停任务', () => act('pause'), 'rw-btn', { disabled: sending || data.phase === 'pausing' }),
       (error || data?.message) && h('p', { role: 'alert' }, error || data.message),
       data?.comparison_message && h('p', { role: 'status' }, '部分论文的分歧核对待续，可在这里扫描。' + data.comparison_message),
@@ -199,6 +211,8 @@ export function createWikiView(React, request, control) {
       h('form', { className: 'rw-inline-form', onSubmit: e => { e.preventDefault(); navigate({ screen: 'graph', query: query.trim() }) } },
         h('input', { value: query, onChange: e => setQuery(e.target.value), 'aria-label': '筛选关系图', placeholder: '按研究问题、方法或来源筛选' }),
         h('button', { className: 'rw-btn', type: 'submit' }, '筛选关系图')),
+      box('rw-chips', ...['problem','method'].map(type => button(TYPES[type] + '社区', () => navigate({ screen:'communities', type }), 'rw-chip', { key:type }))),
+      route.query && button('查看匹配概念的多跳证据路径', () => navigate({ screen:'paths', query:route.query }), 'rw-link'),
       h('div', { className: 'rw-graph-mode', role: 'group', 'aria-label': '图谱显示方式' },
         button('核心关系', () => changeMode(true), 'rw-chip', { 'aria-pressed': compact }),
         button('完整证据图', () => changeMode(false), 'rw-chip', { 'aria-pressed': !compact })),
@@ -235,6 +249,23 @@ export function createWikiView(React, request, control) {
           current.condition && h('p', null, '实验条件　' + current.condition)),
         h('p', { className: 'rw-meta' }, '本图含 ' + entryNodes.length + ' 条证据' + (data.truncated ? '，仅显示部分结果，可缩小筛选范围。' : '。'))
       ) : empty('没有匹配的关系', '有已发布的证据后，可以在这里查看来源、问题和方法之间的联系。'))
+  }
+
+  function Paths({ data, open }) {
+    const [selected, setSelected] = useState(0)
+    const entry = data.entries[selected]
+    if (!entry) return empty('没有找到能回到原文的路径')
+    const nodes = new Map(data.nodes.map(n => [n.id, n]))
+    const community = entry.path.map(id => nodes.get(id)).find(n => ['community','domain'].includes(n?.type))
+    return h(React.Fragment, null,
+      box('rw-chips', ...data.entries.map((e, i) => button('路径 ' + (i + 1), () => setSelected(i), 'rw-chip',
+        { key: e.source_id + '/' + e.ordinal, 'aria-pressed': i === selected }))),
+      community && h('p', { className: 'rw-meta' }, '概念社区 · ' + community.label),
+      h('ol', { className: 'rw-path' }, entry.path.map((id, i) => {
+        const link = i > 0 && data.edges.find(e => (e.source === entry.path[i-1] && e.target === id) || (e.target === entry.path[i-1] && e.source === id))
+        return h('li', { key: id }, link && h('small', null, link.type + ' · '), nodes.get(id)?.label ?? id)
+      })),
+      h('blockquote', null, entry.evidence), button('查看原文', () => open(entry)))
   }
 
   function WikiBrowser() {
@@ -274,7 +305,8 @@ export function createWikiView(React, request, control) {
     const topic = item => navigate({ screen: 'page', type: item.page_type, name: item.name, label: item.label })
     const difference = row => navigate({ screen: 'difference', name: row.disagreement_id, label: row.title })
     const title = PRIMARY[route.screen] || ({ search: '搜索结果', passage: route.label, page: data?.title || route.label || route.name, progress: route.label || route.name,
-      compare: route.name, difference: route.label || '分歧记录' })[route.screen]
+      compare: route.name, difference: route.label || '分歧记录', ledger: route.label, lint: '证据与页面巡检', card: route.label,
+      examples: '写作范例', hybrid: '混合检索', sections: '来源目录', paths: '多跳证据路径', communities: route.name || '概念社区' })[route.screen]
     const listRow = (id, category, label, meta, state, click) => h('button', { type: 'button', className: 'rw-row', key: id, onClick: click },
       h('span', { className: 'rw-type' }, category), h('span', { className: 'rw-row-title' }, label, meta && h('small', null, meta)),
       badge(state), h('span', { className: 'rw-arrow', 'aria-hidden': true }, '›'))
@@ -307,8 +339,41 @@ export function createWikiView(React, request, control) {
         e.interpretation && h('p', null, '解读　' + e.interpretation),
         e.review_reason && h('details', null, h('summary', null, (({ model: '模型', human: '人工' })[e.reviewer] || '') + '复核依据'), h('p', null, e.review_reason)))
     }
+    const openAnchor = e => navigate({ screen: 'passage', name: e.source_id, label: e.title || e.source_id,
+      digest: e.digest, offset: Math.max(0, (e.evidence_start ?? e.start ?? 0) - 90),
+      hitStart: e.evidence_start ?? e.start, hitText: e.evidence_quote || e.evidence || e.quote })
     function content() {
       switch (route.screen) {
+        case 'hub': return h(React.Fragment, null, button('运行证据与页面巡检', () => navigate({ screen: 'lint' })),
+          section('研究课题', data.items.length), ...data.items.map(p => listRow(p.project_id, '课题', p.title, p.public_terms.join(' · '), '',
+            () => navigate({ screen: 'ledger', name: p.project_id, label: p.title }))),
+          !data.items.length && empty('尚未建立课题', '在可写会话中说“在研究经验库里建立一个课题”，并给出课题名称。'))
+        case 'ledger': return h(React.Fragment, null, section('主张与证据', data.items.length), ...data.items.map(c =>
+          h('article', { className: 'rw-evidence', key: c.claim_id }, h('h3', null, c.text),
+            h('small', null, ({ verified:'已核验', executed:'已执行', proposed:'待验证', needs_review:'需要复核' })[c.effective_state]),
+            ...c.refs.map((r,i) => r.start != null ? button('证据 ' + (i+1), () => openAnchor(r), 'rw-link', { key:i })
+              : button('来源 ' + (i+1), () => source(r), 'rw-link', { key:i })))) ,
+          !data.items.length && empty('课题中还没有主张'))
+        case 'lint': return h(React.Fragment, null, section('巡检结果'), ...Object.entries(data.counts).map(([k,v]) => h('p',{key:k},k+' · '+v)),
+          ...data.issues.map((item,i) => h('article',{key:i,className:'rw-evidence'}, h('strong',null,item.kind || item.type || '需检查'), h('small',null,item.source_id || item.page || item.detail))),
+          !data.issues.length && empty('本次巡检没有发现问题'))
+        case 'cards': return h(React.Fragment, null, button('查看写作范例', () => navigate({ screen:'examples' })), section('Agent 经验',data.items.length),
+          ...data.items.map(c => listRow(c.exp_id,c.kind==='lesson'?'失败教训':'成功做法',c.title,c.trigger,'',() => navigate({screen:'card',name:c.uri,label:c.title}))),
+          !data.items.length && empty('还没有经验卡', '先导入选定的执行记录，再让会话把其中一次成功或失败整理成卡片。'))
+        case 'card': return h(React.Fragment,null,h('p',null,data.trigger),h('ol',null,...(data.steps || []).map((s,i)=>h('li',{key:i},s))),
+          h('p',null,data.result),h('blockquote',null,data.source.quote),button('查看原始记录',()=>openAnchor(data.source)))
+        case 'examples': return h(React.Fragment,null,...data.items.map(e => h('article',{key:e.exemplar_id,className:'rw-evidence'},
+          h('h3',null,e.title),h('p',null,e.story_pattern),h('p',null,e.reusable_techniques),h('small',null,e.do_not_copy_boundary),
+          button('查看来源',()=>openAnchor(e),'rw-link'))),!data.items.length && empty('尚未收录写作范例'))
+        case 'sections': return h(React.Fragment,null,...data.sections.map(s=>listRow(s.ordinal,'章节',s.title,s.start_page?'第 '+s.start_page+' 页':'', '',
+          ()=>openAnchor({source_id:data.source_id,digest:data.digest,title:s.title,start:s.start}))), !data.sections.length && empty('没有可用目录'))
+        case 'communities': return h(React.Fragment,null,...data.items.map((c,i) => listRow(i,route.name?'成员':'社区',
+          c.canonical || c.community, route.name ? c.finding_count+' 条证据' : c.label_count+' 个概念 · '+c.domain,'',
+          () => navigate(route.name ? {screen:'paths',query:c.canonical} : {screen:'communities',type:route.type,name:c.community}))),
+          !data.items.length && empty('尚未建立概念社区','在可写会话中让研究经验库为研究问题或方法建立概念社区。'), pages())
+        case 'paths': return h(Paths,{key, data,open:openAnchor})
+        case 'hybrid': return h(React.Fragment,null,h('p',{className:'rw-meta'},data.channels.join(' · ')),data.detail && h('p',null,data.detail),
+          ...data.hits.map((r,i)=>listRow(i,TYPES[r.kind],r.title,r.passage?.slice(0,320),'',()=>r.evidence_start!=null?openAnchor(r):source(r))),!data.hits.length && empty('没有找到匹配证据'))
         case 'passage': return originalPassage(data, route)
         case 'sources': return h(React.Fragment, null,
           box('rw-counts', h('span', null, '已发布 ', h('b', null, nf.format(data.counts.ready))),
@@ -328,6 +393,7 @@ export function createWikiView(React, request, control) {
             data.pending_update && badge('pending_update'),
             route.type === 'problem' && button('对照各来源证据', () => navigate({ screen: 'compare', name: route.name }), 'rw-link')),
           route.type === 'problem' && h(AnalyzeButton, { key: route.name, problem: route.name, onResult: () => setRefresh(n => n + 1) }),
+          route.type === 'source' && button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:data.digest }), 'rw-link'),
           data.summary && h(React.Fragment, null, section('摘要'), h('p', { className: 'rw-reason' }, data.summary)),
           section('证据', data.entry_count),
           data.entries.length ? data.entries.map(evidenceCard) : empty('暂无证据条目', data.no_findings_reason),
@@ -340,6 +406,8 @@ export function createWikiView(React, request, control) {
         case 'search': {
           const found = data.entries.length + data.summaries.length + (data.raw_hits?.length || 0)
           return h(React.Fragment, null, h('p', { className: 'rw-meta' }, '查询“' + route.query + '”'),
+            box('rw-chips', button('混合检索',()=>navigate({screen:'hybrid',query:route.query}),'rw-chip'),
+              button('追踪多跳证据',()=>navigate({screen:'paths',query:route.query}),'rw-chip')),
             !found && empty('没有搜到匹配的资料', '可以尝试较短的原文短语，或使用问题和方法的名称。'),
             data.summaries.length > 0 && h(React.Fragment, null, section('来源摘要', data.summaries.length),
               box('rw-list', ...data.summaries.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.summary, r.pending_update ? 'pending_update' : '', () => source(r))))),

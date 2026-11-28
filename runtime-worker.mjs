@@ -1,14 +1,36 @@
 import { spawn } from 'node:child_process'
-import { dirname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const defaultScript = fileURLToPath(new URL('./worker.py', import.meta.url))
 const maxFrameBytes = 16 * 1024 * 1024
 const maxQueuedBytes = 32 * 1024 * 1024
 
-// One persistent Python interpreter per plugin instance. Requests are serialized
-// so cancelling the active operation never kills somebody else's in-flight write.
-export function createWorkerRuntime({ python, db, script = defaultScript, idleMs = 60_000 }) {
+export function defaultPython() {
+  const root = join(process.env.DSH_HOME || homedir() + '/.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python')
+  const candidates = process.platform === 'win32' ? [join(root, 'python.exe')] : [join(root, 'bin', 'python3')]
+  return candidates.find(path => existsSync(path)) ?? (process.platform === 'win32' ? 'python' : 'python3')
+}
+
+const readActions = new Set(['read', 'progress', 'status', 'page', 'graph', 'compare', 'search',
+  'batch_overview', 'index_status', 'disagreement_overview', 'list_aliases', 'list_disagreements', 'read_disagreement', 'sections'])
+
+export function createWorkerRuntime(options) {
+  const writer = createLane(options)
+  const readers = [createLane(options), createLane(options)]
+  return {
+    run(action, args, signal) {
+      const lane = readActions.has(action) && !args?.output_path
+        ? readers.reduce((a, b) => a.load() <= b.load() ? a : b) : writer
+      return lane.run(action, args, signal)
+    },
+    dispose() { return Promise.all([writer, ...readers].map(lane => lane.dispose())) },
+  }
+}
+
+function createLane({ python = defaultPython(), db, script = defaultScript, idleMs = 900_000 }) {
   let child = null
   let stopping = false
   let disposed = false
@@ -139,7 +161,12 @@ export function createWorkerRuntime({ python, db, script = defaultScript, idleMs
     return new Promise((resolve, reject) => {
       const request = { id, frame, signal, resolve, reject, cancel() {
         const error = signal.reason || new Error('Wiki operation was cancelled.')
-        if (active === request) return stop(error)
+        if (active === request) {
+          // Retain the slot until Python acknowledges the original request.
+          settle(request, error)
+          child.stdin.write(JSON.stringify({ cancel: id }) + '\n')
+          return
+        }
         const index = queue.indexOf(request)
         if (index >= 0) {
           queue.splice(index, 1)
@@ -167,5 +194,5 @@ export function createWorkerRuntime({ python, db, script = defaultScript, idleMs
     return closed
   }
 
-  return { run, dispose }
+  return { run, dispose, load: () => queue.length + Number(active !== null) }
 }

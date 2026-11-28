@@ -1,5 +1,7 @@
-import { createWorkerRuntime } from './runtime-worker.mjs'
-import { lstat, realpath } from 'node:fs/promises'
+import { createMnemonBridge } from './mnemon-bridge.mjs'
+import { defaultPython, createWorkerRuntime } from './runtime-worker.mjs'
+import { randomUUID } from 'node:crypto'
+import { lstat, realpath, open, link, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { processSource, analyzePaper, analyzeProblem } from './processor.mjs'
@@ -29,7 +31,7 @@ const ordinal = integer('Zero-based published evidence ordinal.', 0)
 const digest = text('Exact source revision digest.')
 const limit = integer('Positive result limit. Omit for the default.')
 const query = text('Keywords, research problem, method, or other topic to look up.')
-const kind = { type: 'string', enum: ['paper', 'chat', 'note'] }
+const kind = { type: 'string', enum: ['paper', 'chat', 'note', 'trajectory', 'exemplar'] }
 const entry = object({
   problem: text('Research problem or question addressed by this item.'),
   method: text('Method or approach used to address the problem.'),
@@ -185,7 +187,72 @@ const tools = {
   },
 }
 
+const legacyActions = new Set(Object.keys(tools))
+const strings = { type: 'array', items: text('Text') }
+const evidenceRef = object({ source_id: sourceId, digest, ordinal, start: offset, end: offset }, ['source_id', 'digest'])
+const calculation = object({
+  baseline: { type:'number' }, value: { type:'number' }, reported: { type:'number' },
+  mode: choice('difference','percentage_points','relative_percent'), direction: choice('higher','lower'), scale: choice('fraction','percent'),
+}, ['baseline','value','reported','mode'])
+const comparator = object({ ...evidenceRef.properties, role: choice('closest_comparator','mechanism_inspiration','counterexample') }, ['role','source_id','digest'])
+const array = items => ({ type: 'array', items })
+const freeObject = { type: 'object', properties: {}, additionalProperties: true, required: [] }
+const id = text('Stable identifier')
+const note = text('User-supplied text')
+const inputs = (description, properties = {}, required = [], mutates = false) =>
+  ({ description, args: object(properties, required), mutates })
+Object.assign(tools, {
+  hybrid_search: inputs('Search sources, evidence and cards locally. Reports active retrieval channels.', { query, limit }, ['query']),
+  sections: inputs('Read a revision’s section tree and page offsets.', { source_id: sourceId, digest }, ['source_id']),
+  paths: inputs('Trace evidence paths from matching graph nodes.', { query, limit }, ['query']),
+  communities: inputs('Browse concept communities, or page through the selected group’s members.', { label_type: labelType, community: note, limit, offset }),
+  ontology_suggest: inputs('Find candidate canonical terms for a label.', { label_type: labelType, label: note, limit }, ['label_type','label']),
+  ontology_rebuild: inputs('Group related terms for review.', { label_type: labelType, limit }, [], true),
+  ontology_align: inputs('Record a reviewed term relationship.', { label_type: labelType, label: note, canonical: note,
+    decision: choice('auto', 'equivalent', 'subtopic_of', 'distinct') }, ['label_type','label'], true),
+  compile_wiki: inputs('Compile local linked Markdown pages beside the library.', {}, [], true),
+  wiki_lint: inputs('Check evidence links and missing pages.', { limit }),
+  experience_list: inputs('List or search experience cards.', { query, limit }),
+  experience_resolve: inputs('Open the summary, procedure or original evidence for a card.',
+    { uri: text('wiki://skill/… or wiki://lesson/…'), level: choice('L0','L1','L2') }, ['uri']),
+  experience_distill: inputs('Derive an experience card from a selected local record.',
+    { source_id: sourceId, digest, start: offset, end: offset, title: note, trigger: note, steps: strings,
+      outcome: choice('success','failure'), supersedes: id }, ['source_id'], true),
+  experience_feedback: inputs('Record an observed outcome with its original source offsets.',
+    { exp_id: id, event_id: id, outcome: choice('success','failure'), source_id: sourceId, digest, start: offset, end: offset },
+    ['exp_id','event_id','outcome','source_id','digest','start','end'], true),
+  ccfa_sync: inputs('Export the project status, or import provided YAML and task state.', { project_id: id, ccfa_yaml: note, task_state: note, revision: note }, ['project_id']),
+  ccfa_project: inputs('List projects, or save a project and its public search terms.', { project_id: id, title: note,
+    public_terms: strings, private_terms: strings, yaml_text: note, revision: note }),
+  ccfa_claim: inputs('List project claims, or record a claim and its evidence.',
+    { project_id: id, claim_id: id, text: note, state: choice('proposed','executed','verified'), section_target: note, refs: array(evidenceRef) }, ['project_id']),
+  ccfa_audit: inputs('Check a draft’s citation keys, evidence and explicitly specified calculations.',
+    { text: note, bibtex: note, results: note, citations: freeObject, calculations: array(calculation) }, ['text']),
+  ccfa_exemplar: inputs('List writing exemplars or derive one from a source.', { source_id: sourceId, digest, venue: note, story_pattern: note, moves: array(object({ move: note, start: offset, end: offset }, ['move','start','end'])), reusable_techniques: note, do_not_copy_boundary: note, query, limit }),
+  ccfa_novelty: inputs('Prepare public-safe search terms and inspect local comparators.',
+    { project_id: id, query, comparators: array(comparator) }, ['project_id']),
+  ccfa_monitor: inputs('Compare explicit comparator evidence against a stored snapshot.',
+    { project_id: id, query, comparators: array(comparator) }, ['project_id']),
+  ccfa_gap: inputs('Collect grounded gaps, disagreements and baseline conditions.', { problem: note }, ['problem']),
+  ccfa_packet: inputs('Collect project claims and evidence into a writing packet. Optionally export to a new JSON file.',
+    { project_id: id, problem: note, output_path: text('Absolute path to a new JSON file.') }, ['project_id']),
+  job_status: inputs('Review batch job status.'),
+  job_start: inputs('Run or resume a local library task.', { operation: choice('index','extract','retry','scan') }, ['operation'], true),
+  job_pause: inputs('Pause the current batch at a checkpoint.', {}, [], true),
+})
+
+const groups = {
+  wiki_query: ['hybrid_search','search','discover','read','sections','progress','status','page','graph','paths','communities','compare','disagreement','ontology_suggest','experience_list','experience_resolve'],
+  wiki_ingest: ['import','sync','process','experience_distill','checkpoint','finalize','commit'],
+  wiki_curate: ['review','alias','analyze','ontology_align','ontology_rebuild','compile_wiki','wiki_lint','experience_feedback','remove'],
+  wiki_ccfa: ['ccfa_project','ccfa_sync','ccfa_claim','ccfa_audit','ccfa_exemplar','ccfa_novelty','ccfa_monitor','ccfa_gap','ccfa_packet'],
+  wiki_jobs: ['job_status','job_start','job_pause','scan_disagreements'],
+}
+
 const browserViews = new Map([
+  ...['hybrid_search', 'paths', 'communities', 'sections', 'wiki_lint', 'experience_list', 'experience_resolve'].map(k => [k, tools[k].args]),
+  ['ccfa_project', object({})], ['ccfa_claim', object({ project_id: id }, ['project_id'])],
+  ['ccfa_exemplar', object({ query, limit })],
   ['status', tools.status.args], ['page', tools.page.args], ['progress', tools.progress.args],
   ['discover', tools.discover.args], ['read', tools.read.args],
   ['search', tools.search.args], ['compare', tools.compare.args], ['graph', object({ query, limit })],
@@ -269,6 +336,7 @@ function validate(value, schema, label) {
         if (!Object.hasOwn(value, key)) throw new Error(`${label}.${key} is required.`)
       }
       for (const [key, child] of Object.entries(value)) {
+        if (schema.additionalProperties && !Object.hasOwn(schema.properties, key)) continue
         if (!Object.hasOwn(schema.properties, key)) throw new Error(`${label}.${key} is not supported.`)
         validate(child, schema.properties[key], `${label}.${key}`)
       }
@@ -276,6 +344,9 @@ function validate(value, schema, label) {
     case 'array':
       if (!Array.isArray(value)) throw new Error(`${label} must be an array.`)
       value.forEach((item, index) => validate(item, schema.items, `${label}[${index}]`))
+      break
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(label + ' must be a finite number.')
       break
     case 'integer':
       if (!Number.isSafeInteger(value) || value < (minimumBySchema.get(schema) ?? 0)) {
@@ -314,8 +385,8 @@ function getDefaultDataDirectory() {
   return process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
 }
 
-async function resolveOutputPath(file, policy) {
-  if (extname(file).toLowerCase() !== '.html') throw new Error('output_path must end with .html.')
+async function resolveOutputPath(file, policy, extension) {
+  if (extname(file).toLowerCase() !== extension) throw new Error('output_path must end with ' + extension)
   const directory = await realpath(dirname(file))
   if (policy.mode === 'workspace-write') {
     const roots = []
@@ -335,18 +406,20 @@ async function resolveOutputPath(file, policy) {
         break
       }
     }
-    if (!withinWritableRoot) throw new Error('Wiki HTML export must stay within a Harness writable root.')
+    if (!withinWritableRoot) throw new Error('Wiki export must stay within a Harness writable root.')
   }
   return join(directory, basename(file))
 }
 
 function writes(action, args) {
-  return Boolean(tools[action].mutates || args.output_path ||
+  return Boolean((action === 'ccfa_project' && ['title','public_terms','private_terms','yaml_text'].some(k => Object.hasOwn(args,k))) ||
+    (action === 'ccfa_sync' && (args.ccfa_yaml || args.task_state)) || (action === 'ccfa_claim' && args.text) || (action === 'ccfa_exemplar' && args.source_id) ||
+    (action === 'ccfa_monitor' && Object.hasOwn(args, 'comparators')) || tools[action].mutates || args.output_path ||
     (action === 'alias' && args.operation !== 'list') ||
     (action === 'disagreement' && args.operation === 'save'))
 }
 
-async function executeWiki(action, args, run, llm, exec, extractionRoute) {
+async function executeWiki(action, args, run, llm, exec, extractionRoute, auditRoute) {
   if (action === 'alias' || action === 'disagreement') {
     const { operation, ...fields } = args
     const prefix = action === 'alias' && operation === 'list' ? 'list_aliases' :
@@ -366,7 +439,7 @@ async function executeWiki(action, args, run, llm, exec, extractionRoute) {
       return result
     }
     try {
-      state = await processSource(trackedRun, llm, exec.agent, exec.signal, sourceId, budget, extractionRoute)
+      state = await processSource(trackedRun, llm, exec.agent, exec.signal, sourceId, budget, extractionRoute, auditRoute)
     } catch (error) {
       exec.signal.throwIfAborted()
       if (revision) await run('batch_failure', { source_id: sourceId, digest: revision, reason: error.message })
@@ -414,7 +487,7 @@ async function executeWiki(action, args, run, llm, exec, extractionRoute) {
 export function apply(ctx, config = {}) {
   const defaultLibrary = join(getDefaultDataDirectory(), 'DeepSeekHarness', 'research-wiki', 'library.sqlite3')
   const db = absolutePath(config.libraryPath ?? process.env.DSH_RESEARCH_WIKI_DB ?? defaultLibrary, 'libraryPath')
-  const python = config.python ?? process.env.DSH_RESEARCH_WIKI_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
+  const python = config.python ?? process.env.DSH_RESEARCH_WIKI_PYTHON ?? defaultPython()
   if (typeof python !== 'string' || python.trim() === '' || python.includes('\0')) {
     throw new Error('python must be a Python executable name or an absolute path.')
   }
@@ -424,69 +497,101 @@ export function apply(ctx, config = {}) {
   const extractionRoute = config.extractionModel
   if (extractionRoute !== undefined) validate(extractionRoute,
     object({ provider: text('Provider'), model: text('Model') }, ['provider', 'model']), 'extractionModel')
-  const jobs = createJobs(runtime, extractionRoute)
-  ctx.on?.('dispose', () => { jobs.pause(); runtime.dispose() })
+  const auditRoute = config.auditModel
+  if (auditRoute !== undefined) validate(auditRoute,
+    object({ provider: text('Provider'), model: text('Model') }, ['provider', 'model']), 'auditModel')
+  const jobs = createJobs(runtime, extractionRoute, auditRoute)
+  ctx.on?.('dispose', () => { jobs.pause(); return runtime.dispose() })
+  if (config.mnemonBridge !== false) ctx.inject(['mnemonMemory'], scope =>
+    createMnemonBridge(scope, (action, args) => runtime.run(action, args)))
   ctx.inject(['connection'], web => installBrowserReader(web, runtime, jobs))
   ctx.inject(['connection', 'agents', 'sandboxPolicy', 'llm'], scope => installControls(scope, jobs, runtime))
-  ctx.inject(toolServices, scope => installTools(scope, runtime, jobs, extractionRoute, config.manualTools === true))
+  ctx.inject(toolServices, scope => installTools(scope, runtime, jobs, extractionRoute, auditRoute, config))
 }
 
-function installTools(ctx, runtime, jobs, extractionRoute, manualTools) {
-  for (const [action, tool] of Object.entries(tools)) {
-    if (!manualTools && ['checkpoint', 'finalize', 'commit'].includes(action)) continue
-    const toolName = `research_wiki_${action}`
+function installTools(ctx, runtime, jobs, extractionRoute, auditRoute, config) {
+  const manualTools = config.manualTools === true
+  const enabled = action => manualTools || !['checkpoint', 'finalize', 'commit'].includes(action)
+  const output = { schema: {}, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }
+  const safe = (action, args) => action === 'discover' ? args?.build === false : !writes(action, args ?? {})
+  for (const [name, actions] of Object.entries(groups)) {
+    const allowed = actions.filter(enabled)
     ctx.tools.register({
-      name: toolName,
-      description: tool.description,
-      parameters: tool.args,
-      output: {
-        schema: {},
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-      },
-      timeoutMs: tool.timeoutMs ?? (action === 'import' ? 600_000 : 120_000),
-      isConcurrencySafe: args => action === 'discover' ? args?.build === false : !writes(action, args ?? {}),
-      async execute(input, exec) {
-        validate(input, tool.args, toolName)
-        const args = { ...input }
-        if (action === 'import' && Boolean(args.path) === Boolean(args.content)) {
-          throw new Error('Provide exactly one of path and content.')
-        }
-        if (action === 'import' && args.content && args.source_id === undefined) {
-          throw new Error('Inline content requires a stable source_id.')
-        }
-        for (const key of ['path', 'directory', 'output_path']) {
-          if (args[key] !== undefined) absolutePath(args[key], key)
-        }
-        const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
-        if (action === 'discover' && policy.mode === 'read-only') args.build = false
-        if (writes(action, args) && policy.mode === 'read-only') {
-          throw new Error('This wiki operation writes data and requires a writable Harness session.')
-        }
-        if (action === 'scan_disagreements') {
-          return jobs.start('scan', () => {
-            const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
-            if (!['workspace-write', 'danger-full-access'].includes(policy.mode)) {
-              throw new Error('当前会话只读，无法扫描论文分歧。')
-            }
-            return { agent: exec.agent, llm: ctx.llm }
-          })
-        }
-        if (args.output_path) args.output_path = await resolveOutputPath(args.output_path, policy)
-        if (action === 'remove') {
-          const outcome = await ctx.approval.request({
-            agent: exec.agent,
-            toolName,
-            callId: exec.callId,
-            reason: `Remove ${JSON.stringify(args.source_id)} and its extracted entries from the research wiki.`,
-            signal: exec.signal,
-          })
-          if (outcome !== 'allowed-once') throw new Error(`Wiki removal did not receive approval (${outcome}).`)
-        }
-        const run = (operation, fields) => runtime.run(operation, fields, exec.signal)
-        const result = await executeWiki(action, args, run, ctx.llm, exec, extractionRoute)
-        if (action === 'read' && !manualTools) delete result.receipt
-        return result
+      name, parameters: object({ action: choice('help', ...allowed), args: freeObject }, ['action']),
+      description: 'Local research wiki. Call action="help" to see operations and their argument schemas. Actions: ' + allowed.join(', '),
+      output, timeoutMs: 600_000,
+      isConcurrencySafe: input => input?.action === 'help' || (allowed.includes(input?.action) && safe(input.action, input.args)),
+      execute(input, exec) {
+        if (input?.action === 'help') return Object.fromEntries(allowed.map(k => [k, { description: tools[k].description, args: tools[k].args }]))
+        if (!allowed.includes(input?.action)) throw new Error('Unknown operation for ' + name)
+        return execute(input.action, input.args ?? {}, exec, name)
       },
     })
+  }
+  if (config.legacyTools === true) for (const [action, tool] of Object.entries(tools)) {
+    if (!enabled(action) || !legacyActions.has(action)) continue
+    const name = 'research_wiki_' + action
+    ctx.tools.register({ name, description: tool.description, parameters: tool.args, output,
+      timeoutMs: tool.timeoutMs ?? (action === 'import' ? 600_000 : 120_000),
+      isConcurrencySafe: args => safe(action, args), execute: (args, exec) => execute(action, args, exec, name) })
+  }
+
+  async function execute(action, input, exec, toolName) {
+    validate(input, tools[action].args, toolName + '.' + action)
+    const args = { ...input }
+    if (action === 'import' && Boolean(args.path) === Boolean(args.content)) {
+      throw new Error('Provide exactly one of path and content.')
+    }
+    if (action === 'import' && args.content && args.source_id === undefined) {
+      throw new Error('Inline content requires a stable source_id.')
+    }
+    for (const key of ['path', 'directory', 'output_path']) {
+      if (args[key] !== undefined) absolutePath(args[key], key)
+    }
+    const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
+    const writable = ['workspace-write', 'danger-full-access'].includes(policy.mode)
+    if (action === 'discover' && !writable) args.build = false
+    if (writes(action, args) && !writable) {
+      throw new Error('This wiki operation writes data and requires a writable Harness session.')
+    }
+    if (action === 'job_status') return jobs.overview(exec.signal)
+    if (action === 'job_pause') return jobs.pause()
+    if (action === 'scan_disagreements' || action === 'job_start') {
+      return jobs.start(action === 'job_start' ? args.operation : 'scan', () => {
+        const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
+        if (!['workspace-write', 'danger-full-access'].includes(policy.mode)) {
+          throw new Error('当前会话只读，无法扫描论文分歧。')
+        }
+        return { agent: exec.agent, llm: ctx.llm }
+      })
+    }
+    if (args.output_path) args.output_path = await resolveOutputPath(args.output_path, policy, action === 'ccfa_packet' ? '.json' : '.html')
+    if (action === 'remove') {
+      const outcome = await ctx.approval.request({
+        agent: exec.agent,
+        toolName,
+        callId: exec.callId,
+        reason: `Remove ${JSON.stringify(args.source_id)} and its extracted entries from the research wiki.`,
+        signal: exec.signal,
+      })
+      if (outcome !== 'allowed-once') throw new Error(`Wiki removal did not receive approval (${outcome}).`)
+    }
+    const run = (operation, fields) => runtime.run(operation, fields, exec.signal)
+    if (action === 'ccfa_packet' && args.output_path) {
+      const target = args.output_path
+      delete args.output_path
+      const packet = await run(action, args)
+      const temporary = join(dirname(target), '.research-wiki-' + randomUUID() + '.tmp')
+      const file = await open(temporary, 'wx', 0o600)
+      try {
+        try { await file.writeFile(JSON.stringify(packet, null, 2) + '\n') } finally { await file.close() }
+        exec.signal.throwIfAborted()
+        await link(temporary, target)
+      } finally { await unlink(temporary) }
+      return { output_path: target }
+    }
+    const result = await executeWiki(action, args, run, ctx.llm, exec, extractionRoute, auditRoute)
+    if (action === 'read' && !manualTools) delete result.receipt
+    return result
   }
 }

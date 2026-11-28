@@ -11,6 +11,7 @@ const fixture = `
 import json, os, sys, time
 for line in sys.stdin.buffer:
     request = json.loads(line)
+    if "cancel" in request: continue
     action = request["action"]
     if action == "record-and-exit":
         with open(request["db"], "a") as dest:
@@ -81,7 +82,7 @@ test('cancelling queued vs active work does not replay it or discard other calle
   const survivor = runtime.run('echo', {})
   current.abort()
   await stopped
-  assert.notEqual((await survivor)[0], pid)
+  assert.equal((await survivor)[0], pid)
   const active = assert.rejects(runtime.run('slow', {}), /disposed/)
   const queued = assert.rejects(runtime.run('echo', {}), /disposed/)
   runtime.dispose()

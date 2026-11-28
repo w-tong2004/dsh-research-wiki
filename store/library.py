@@ -9,7 +9,8 @@ import re
 import sqlite3
 import time
 
-from . import keyword_index, revisions
+from . import keyword_index, pdf_ast, revisions
+from .cancellation import check_cancelled, guard_connection
 
 
 _SOURCES_SQL = """
@@ -69,7 +70,7 @@ _REVIEW_STATES = {"supported", "contradicted", "insufficient"}
 _REVIEW_PRIORITY = {"unreviewed": 1, "supported": 0, "insufficient": 2, "contradicted": 3}
 _ENTRY_VALUES = (*_LABELS, "condition", "interpretation", "evidence", "evidence_start", "evidence_page")
 _REVIEW_VALUES = ("review_status", "review_reason", "reviewer", "reviewed_at")
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 
 class FileExcludedError(ValueError):
@@ -138,6 +139,25 @@ def _enable_wal(conn: sqlite3.Connection) -> None:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+        _migrate_base(conn)
+    repair_label_index(conn)
+    pdf_ast.install(conn)
+    from . import ontology
+    ontology.install(conn)
+    conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def repair_label_index(conn: sqlite3.Connection) -> None:
+    # Some v1 publications have populated original labels but empty derived keys.
+    from . import knowledge
+    conn.create_function("wiki_raw_label", 1, knowledge.label_key, deterministic=True)
+    for label in knowledge.ALIAS_TYPES:
+        conn.execute(f"UPDATE entries SET {label}_key=wiki_raw_label({label}) "
+                     f"WHERE {label}_key<>wiki_raw_label({label})")
+
+
+def _migrate_base(conn: sqlite3.Connection) -> None:
     from . import files, knowledge
     conn.execute(_SOURCES_SQL)
     conn.execute(_ENTRIES_SQL)
@@ -152,7 +172,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute(f"UPDATE entries SET {label}_key=wiki_raw_label({label})")
         conn.execute(f"CREATE INDEX entries_by_{label} ON entries({label}_key,source_id,ordinal)")
     keyword_index.install(conn)
-    conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 @contextmanager
@@ -169,6 +188,7 @@ def _connection(db: str, *, write: bool = False, create: bool = False) -> Iterat
     mode = "rwc" if create else "rw" if write else "ro"
     with closing(sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=15)) as conn:
         conn.row_factory = sqlite3.Row
+        guard_connection(conn)
         conn.execute("PRAGMA foreign_keys = ON")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > _SCHEMA_VERSION:
@@ -188,6 +208,8 @@ def _connection(db: str, *, write: bool = False, create: bool = False) -> Iterat
                 if version < _SCHEMA_VERSION:
                     _migrate(conn)
             yield conn
+            if write:
+                check_cancelled()
 
 
 def _metadata(conn: sqlite3.Connection, source_id: str) -> dict | None:
@@ -287,7 +309,8 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
             keyword_index.update_summary(conn, source_id)
         if changed:
             keyword_index.update_raw(conn, source_id, content)
-        if ranges is not None and ranges != _ranges(conn, source_id, digest):
+        new_ranges = ranges is not None and ranges != _ranges(conn, source_id, digest)
+        if new_ranges:
             conn.execute("DELETE FROM source_pages WHERE source_id = ? AND digest = ?", (source_id, digest))
             conn.executemany("INSERT INTO source_pages (source_id, digest, page, start, end) VALUES (?, ?, ?, ?, ?)",
                              [(source_id, digest, *page) for page in ranges])
@@ -304,6 +327,9 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
                     conn.execute("""UPDATE checkpoints SET entries = ? WHERE source_id = ? AND digest = ?
                                     AND start = ? AND end = ?""",
                                  (json.dumps(entries, ensure_ascii=False), source_id, digest, draft["start"], draft["end"]))
+        if changed or new_ranges:
+            pdf_ast.index_snapshot(conn, source_id, digest, content, ranges)
+            pdf_ast.prune(conn, source_id, digest)
         if file_info is not None:
             conn.execute("""
                 INSERT INTO tracked_files (path_key, source_id, stamp, digest) VALUES (?, ?, ?, ?)
@@ -533,6 +559,7 @@ def finalize(db: str, source_id: str, digest: str, summary: str | None = None,
         keyword_index.update_entries(conn, source_id)
         keyword_index.update_summary(conn, source_id)
         conn.execute("DELETE FROM prior_publications WHERE source_id = ?", (source_id,))
+        pdf_ast.prune(conn, source_id, digest)
         conn.execute("DELETE FROM source_pages WHERE source_id = ? AND digest <> ?", (source_id, digest))
         return {**_metadata(conn, source_id), "changed": True, "no_findings_reason": reason}
 

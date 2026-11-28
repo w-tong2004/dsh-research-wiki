@@ -6,28 +6,20 @@
 - **读证据和分歧。** 查看结论的原句、来源和实验条件，沿着关系图浏览论文、问题和方法。
 - **分批处理。** 可以先登记整批资料，再逐段提炼。暂停后可从已保存的位置继续。
 
+- **管理课题和经验。** 用主张台账核对论文和草稿，在经验卡中保留失败、修复与实际验证的原始记录。
+
 ## 安装和上手
 
-**环境要求。** 版本 `0.5.1` 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。
+**环境要求。** 版本 `0.6.0` 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。
 
-1. 从 [GitHub Releases](https://github.com/w-tong2004/dsh-research-wiki/releases/tag/v0.5.1) 下载 `dsh-research-wiki-0.5.1.tgz`。
+1. 从 [GitHub Releases](https://github.com/w-tong2004/dsh-research-wiki/releases/tag/v0.6.0) 下载 `dsh-research-wiki-0.6.0.tgz`。
 2. 在 DeepSeek Harness Desktop 中打开 **插件 → 添加插件**，选择本地安装包并启用。左侧导航会出现 **研究经验库**。
 3. 用一个小文件试跑。在可写的聊天会话中说“把当前工作区的 `notes.md` 导入研究经验库，只登记，先别提炼”。打开 **研究经验库 → 资料**，试着搜索文件里的一个短语。
 4. 需要生成摘要和证据时，在 **研究经验库 → 任务** 选择 **续跑待提炼资料**。处理完成后点击资料标题，就能看摘要和对应的原句。
 
-**导入 PDF。** 支持有文本层的 PDF、UTF-8 Markdown 和 TXT。扫描版 PDF 需要先做 OCR。把 `pypdf` 装进插件使用的 Python 环境。
+**导入 PDF。** 有文本层的 PDF 优先使用 PyMuPDF4LLM 生成 Markdown，保留物理页码、可识别的标题和表格。解析器不可用时会尝试 pypdf。图片扫描件须先做 OCR。旧资料沿用已经保存的文本和证据偏移，可以在来源页打开目录。
 
-```sh
-python -m pip install pypdf
-```
-
-Windows 下也可以通过 PowerShell 安装到插件单独使用的目录。
-
-```powershell
-python -m pip install --target "$env:LOCALAPPDATA\DeepSeekHarness\research-wiki-runtime\python" pypdf
-```
-
-Windows 默认调用 `python`，其他平台调用 `python3`。如需指定解释器，设置插件配置项 `python` 或环境变量 `DSH_RESEARCH_WIKI_PYTHON`。
+插件优先选用 DSH 配套的 Python。要指定其他解释器，可设置插件配置项 `python` 或环境变量 `DSH_RESEARCH_WIKI_PYTHON`。下文 PowerShell 命令在插件源码或安装包解压后的 `package` 目录运行。
 
 ## 数据与模型
 
@@ -53,13 +45,19 @@ Windows 默认调用 `python`，其他平台调用 `python3`。如需指定解�
 
 打开 **找相关论文**，写下你想研究的问题，例如“机器人做错一步以后，能从以前的错误里找到补救办法吗？”。也可以在聊天里说“在我已导入的论文里，按这个想法找相关工作”。每篇论文显示一次，并给出匹配的标题或原文片段。点击“查看命中原文”可以核对出处。结果覆盖库里已标为论文的资料，包括待提炼的论文。
 
-自然语言发现使用本地多语言 E5 模型，可以用中文找英文资料。首次使用，在插件源码或解包后的 `package` 目录中，用插件配置的 Python 执行下面的命令，一次性下载模型和 CPU 推理依赖。模型与分词器合计约 135 MB，安装后，问题和论文片段都在本地编码。环境变量 `DSH_RESEARCH_WIKI_SEMANTIC_HOME` 可以指定独立运行目录。[模型说明](https://huggingface.co/intfloat/multilingual-e5-small) · [使用的量化权重](https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78)
+**第一步，安装本地模型。** BGE-M3 的 INT8 编码器一次生成 1,024 维向量和词项权重。独立的 BGE reranker 会对最多 20 个候选重排。两套权重及分词器合计约 1.17 GB，安装程序会核对固定修订版的 SHA-256。首次安装需要联网，此后可离线检索。
 
 ```powershell
-python store/embedding.py --setup
+$wikiPython = Join-Path $env:USERPROFILE '.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe'
+& $wikiPython store/embedding.py --setup
+& $wikiPython store/embedding.py --verify
 ```
 
-侧栏查询只读取已建索引并显示覆盖进度，未覆盖的论文仍可按关键词匹配。需要补建时打开任务页并选择 **仅建立索引**。在可写聊天会话中调用 `discover` 仍可分批补建，`build: false` 可只读查询。结果引用当前版本。模型尚未配置时，界面会提示并提供关键词结果。
+仅需编码器时可加 `--encoder-only`。可用环境变量 `DSH_RESEARCH_WIKI_SEMANTIC_HOME` 单独指定模型目录。权重来源为 [BGE-M3 ONNX](https://huggingface.co/gpahal/bge-m3-onnx-int8/tree/2b34e84df040034d4b9eabb62383a87c18955822) 和 [BGE reranker ONNX](https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/tree/6f5ff65298512715a1e669753bc754d2bc8f367b)。
+
+**第二步，建立索引。** 在侧栏「任务」选择「仅建立索引」。每批独立保存，暂停后可以续跑。旧版语义索引无需删除，新模型会按来源版本重新建立索引。建库期间可以查询已完成的部分，结果里会显示覆盖进度。大库首次建索引可能需要数小时。
+
+**第三步，回到原文。**「找相关论文」限定论文类型。顶部搜索结果中的「混合检索」还会搜索笔记、对话、轨迹和范例。检索分别考虑文档摘要、证据卡和章节片段，再按各路排名融合词项、向量和图谱候选。检索结果会列出实际命中的通道。模型或向量索引缺失时仍可查看关键词结果。点击命中可打开对应版本的原文，重排得分只表示相关性。
 
 ## 在对话中管理资料
 
@@ -76,16 +74,16 @@ python store/embedding.py --setup
 
 ## 本地库如何更新
 
-默认数据库在 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。配置项 `libraryPath` 或环境变量 `DSH_RESEARCH_WIKI_DB` 可以指定其他绝对路径。升级后沿用原库，首次写入时迁移并建立索引，大库首次迁移可能耗时。SQLite 使用 WAL 时，运行中备份请使用 SQLite 的 `.backup` 或 Python 的 `Connection.backup()`，它们会包含尚在 WAL 中的已提交内容。
+默认数据库在 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。配置项 `libraryPath` 或环境变量 `DSH_RESEARCH_WIKI_DB` 可以指定其他绝对路径。升级后沿用原库，首次写入时把 SQLite 结构迁移到 v2。语义索引由索引任务单独建立。大库首次迁移可能耗时。SQLite 使用 WAL 时，运行中备份请使用 SQLite 的 `.backup` 或 Python 的 `Connection.backup()`，它们会包含尚在 WAL 中的已提交内容。
 
-- **导入与去重。** 目录同步每页默认扫描 40 个文件。用返回的 `next_cursor` 翻页，翻页期间新出现且排在游标之前的文件在下轮扫描发现。可识别的改名和逐字节相同的副本沿用同一来源；文件信息无法可靠判断或指定 `verify: true` 时，会核验文件字节。已完成且内容未变的来源跳过模型提炼。
+- **导入与去重。** 目录同步每页默认扫描 40 个文件。用返回的 `next_cursor` 翻页，翻页期间新出现且排在游标之前的文件在下轮扫描发现。可识别的改名和逐字节相同的副本沿用同一来源。文件信息无法可靠判断或指定 `verify: true` 时，会核验文件字节。已完成且内容未变的来源跳过模型提炼。
 - **中断与续读。** 每段独立保存进度。只有通过引文定位与字段检查的候选才送去模型复核。无候选段记录覆盖情况，未通过检查或复核的候选可在分段进度里看原因。默认一次导入或同步最多处理三个片段，剩余资料可用任务页续跑。`extract: false` 只登记原文。
-- **版本与移除。** 文件内容更新后按新版本重新分段。新版尚在提炼时，Wiki 保留旧版结论、原句及“待更新”标记；全部片段完成后统一切换。移走原文件后仍可查已保存的来源；明确移除来源会撤下该来源的提炼，并让目录同步跳过已移除的路径。要恢复可以显式重新导入文件。
+- **版本与移除。** 文件内容更新后按新版本重新分段。新版尚在提炼时，Wiki 保留旧版结论、原句及“待更新”标记。全部片段完成后统一切换。移走原文件后仍可查已保存的来源。明确移除来源会撤下该来源的提炼，并让目录同步跳过已移除的路径。要恢复可以显式重新导入文件。
 - **旧库升级。** 0.1 的已发布条目可继续查询，历史条目显示为未复核。旧版没有记录的分片覆盖率和 PDF 页码验证信息会保留为未知。
 
 ## 如何判断两篇论文是否有分歧
 
-每条发现保存原句、来源版本和原文位置。新导入的 PDF 使用解析器返回的物理页码。重复出现的引文需要能唯一定位的较长摘录、明确偏移或能消除歧义的页码。自动提炼会另发一次模型请求，复核主张、数值、比较对象和条件；从 Harness 发起的复核保留模型身份。
+每条发现保存原句、来源版本和原文位置。新导入的 PDF 使用解析器返回的物理页码。重复出现的引文需要能唯一定位的较长摘录、明确偏移或能消除歧义的页码。自动提炼会另发一次模型请求，复核主张、数值、比较对象和条件。从 Harness 发起的复核保留模型身份。
 
 论文经普通导入、续读或批量任务发布后，会默认检索库中其他论文的已复核条目。按问题、方法、主张和原文词语排序，每篇最多取 12 对候选交给当前会话模型复核。即使标签写法不同也可匹配。模型只比较同一可检验问题，保存双方原句、方向及可比条件。经聊天导入或续读时，可设置 `analyze_on_publish: false` 跳过本次自动核对。
 
@@ -93,19 +91,41 @@ python store/embedding.py --setup
 
 ## 工具与验证
 
-所有工具使用 `research_wiki_` 前缀。
+默认注册五个工具。每个工具可用 `{"action":"help"}` 查看完整参数。聊天中直接描述要做的事即可。
 
-| 用途 | 工具 |
+| 工具 | 常用操作 |
 | --- | --- |
-| 导入、同步、检查来源、移除 | `import`、`sync`、`status`、`remove` |
-| 自动续读和查看进度 | `process`、`progress` |
-| 核查原文 | `read` |
-| 检索、打开 Wiki、导出离线交互图 | `search`、`page`、`graph` |
-| 用自然语言从已导入论文中找相关工作 | `discover` |
-| 管理问题与方法的别名、复核条目 | `alias`、`review` |
-| 并列阅读证据、自动扫描、本题分析、管理分歧 | `compare`、`scan_disagreements`、`analyze`、`disagreement` |
+| `wiki_query` | 混合检索 `hybrid_search`、章节 `sections`、多跳证据 `paths`、原文 `read`、进度和经验卡 |
+| `wiki_ingest` | 导入 `import`、目录同步 `sync`、分段处理 `process`、从选定记录蒸馏经验 `experience_distill` |
+| `wiki_curate` | 概念聚类 `ontology_rebuild`、别名与复核、经验反馈、生成 Markdown 镜像 `compile_wiki`、巡检 `wiki_lint` |
+| `wiki_ccfa` | 课题与主张台账、引文与数值检查、写作范例、公开查询词、竞品快照、实验协议矩阵与写作材料 |
+| `wiki_jobs` | 启动、查看和暂停提炼、索引或分歧扫描 |
 
-默认由插件内部执行分段保存与发布。旧工作流需要直接调用 `checkpoint`、`finalize`、`commit` 时，可在插件配置中启用 `manualTools: true`，聊天工具 `read` 也会返回分段回执。
+例如，在会话中用中文说“帮我用混合检索找与失败后恢复有关的证据，再打开排名第一条的原文”。对应检索调用如下。
+
+```json
+{"action":"hybrid_search","args":{"query":"智能体执行失败后，怎样根据反馈重新选择动作？","limit":6}}
+```
+
+### 概念、引用与 Wiki
+
+先分别对 `problem` 和 `method` 运行 `ontology_rebuild`。在插件目录运行下方命令安装可选的社区分析依赖。已安装 igraph 时使用 Leiden，返回值给出实际算法和社区数。社区表示概念相关。合并同义词需要单独的等价判定，错误别名可撤销。新提炼按当前片段检索词表，对审阅模型返回的对齐结果仅采纳已通过证据复核条目中的标签。社区可在侧栏「关系图 → 研究问题社区」或「方法社区」打开，点击成员能查看对应的证据路径。PPR 多跳检索给出实际连接路径，读者可回看两篇资料因哪个概念、共引或引文发生联系。
+
+    & $wikiPython -m store.ontology --setup
+
+`compile_wiki` 默认在数据库旁的 `wiki/` 写入带双向链接的 Markdown。再次编译会更新生成内容并识别手工修改的页面。`wiki_lint` 检查过期或缺少支持的证据与页面状态。镜像内容和数据库同样属于本地资料。
+
+### 课题与审计、Agent 经验
+
+- 在可写会话中建立课题并记录主张和证据。侧栏「课题与审计」能按项目打开台账。`ccfa_sync` 接受显式提供的 CCFA 文档内容。写作材料可用 `ccfa_packet` 导出至指定的新 JSON 文件。
+- 对草稿运行 `ccfa_audit` 可核对引用键、已登记的来源和明确给出的计算。相对增幅和百分点差使用不同公式。自动检查仍需要作者核读原文。
+- `ccfa_novelty` 由课题预先登记的公开词生成外部检索用词。`ccfa_monitor` 对照显式提供的竞品证据保留快照。插件本身不向外部数据库发出查询。
+- 把选定的执行记录作为 `trajectory` 导入，然后生成成功做法或失败教训。经验卡保留触发条件、步骤及原始记录位置。后续反馈需给出另一次执行的证据，重复事件不会重复计分。侧栏「范例与 Agent 经验」可以打开卡片和写作范例。
+- 可选 Mnemon 连接使用已安装的扩展 SDK，按 L0 标题、L1 做法、L2 原文逐级打开卡片。在插件配置中可设 `mnemonBridge: false` 关闭。旧工作流可设 `legacyTools: true` 恢复旧工具名称，需直接读写检查点时另设 `manualTools: true`。
+
+### 提炼与本地进程
+
+`extractionModel` 和 `auditModel` 都可配置为含 `provider`、`model` 的对象。审阅默认沿用提炼路由。DSH 收到带结果 schema 的工具声明，也兼容提供方直接返回 JSON 的情形。两个有候选的相邻片段可合并复核，各段单独验证和保存，引用必须落在本段原文内。一个计算与写入进程复用模型，两个轻量读取进程服务翻页和查原文。取消请求会在可中断的位置退出，已开始的原生推理可能需要先完成。
 
 在插件源码目录执行以下命令。测试使用临时库，端到端用例用可控模型重放中断续读和跨论文比较。
 
