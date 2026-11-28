@@ -5,7 +5,7 @@
 | 你使用的客户端 | 打开后能做什么 | 下载安装包 |
 | --- | --- | --- |
 | DeepSeek Harness（DSH） | 从侧栏「研究经验库」浏览资料、核对证据，在「任务」里批量提炼或建立索引 | [DSH 0.6.0 · TGZ](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.6.0/dsh-research-wiki-0.6.0.tgz) |
-| Codex | 在对话中说「打开研究经验库」，用面板翻阅资料、搜索原文和查看关系图 | [Codex 0.2.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/codex-v0.2.0/research-wiki-codex-0.2.0.zip) |
+| Codex | 将「研究经验库」固定在左侧导航，一键浏览资料、搜索原文和查看关系图 | [Codex 0.2.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/codex-v0.2.0/research-wiki-codex-0.2.0.zip) |
 | Antigravity（反重力） | 在对话里查找资料、读取原文、保存笔记或更新来源 | [Antigravity 0.1.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.1.0/research-wiki-antigravity-0.1.0.zip) |
 
 ## 安装和第一次使用
@@ -32,7 +32,9 @@ codex plugin marketplace add (Get-Location).Path
 codex plugin add research-wiki@research-wiki-local
 ```
 
-打开 Codex 新对话，输入 **打开研究经验库**。待提炼资料点标题即可读原文，已发布资料先显示证据，再点「阅读来源原文」。支持 MCP Apps 的桌面版本可显示交互面板，工具还会提供本机浏览链接。添加、修改或删除资料时，在对话里说明要操作的内容和来源。[Codex 使用说明](ports/codex/README.md)
+**固定到左侧导航。** 在支持 MCP Apps 的 Codex 桌面版，点最左侧的「…」（探索），将鼠标移到「研究经验库」一行，点右侧图钉「固定到侧边栏」。以后点击左侧的「研究经验库」图标就能直接打开。
+
+也可以在新对话中说 **打开研究经验库**。待提炼资料点标题即可读原文，已发布资料先显示证据，再点「阅读来源原文」。对话工具还会提供本机浏览链接。添加、修改或删除资料时，在对话里说明要操作的内容和来源。[Codex 使用说明](ports/codex/README.md)
 
 ### Antigravity（反重力）
 
