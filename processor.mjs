@@ -127,29 +127,78 @@ const compareStudies = `核对材料中的同一问题。只返回值得复查�
 输出 {"pairs":[{"left":0,"right":1,"left_direction":"positive","right_direction":"negative","title":"...","reason":"材料中哪些条件相同、不同、缺什么","status":"different_conditions"}]}。
 direction 取 positive/negative/neutral/unclear。status 取 candidate/different_conditions/comparable_opposite/insufficient_evidence。
 只有两项原文明确支持、设置足以相比且方向相反才可用 comparable_opposite；显著和不显著并不代表相反。找不到就返回空数组。`
+const compareShortlist = compareStudies + `
+只判断 allowed_pairs 明确列出的证据组合，可任选其保留或舍弃。共享领域、方法或数据集名称而没有相同的可检验问题时舍弃。
+两项必须对同一个方法选择或研究假设给出有用的不同结果。仅有描述、实现细节或来自不同任务的绝对分数时舍弃。
+为每个保留组合填写 conditions，含 dataset_or_task、metric、baseline、budget。每个字段形如
+{"assessment":"match|different|unknown|not_applicable","detail":"从材料能核对的内容"}。
+只有数据、任务、指标、基线和预算足够可比且两边明确正反时，才报告相反方向。未知之处写 unknown，引用材料以外的细节不得补猜。`
+const comparisonFields = ['dataset_or_task', 'metric', 'baseline', 'budget']
+const directions = ['positive', 'negative', 'neutral', 'unclear']
+const automaticStatuses = ['candidate', 'different_conditions', 'comparable_opposite', 'insufficient_evidence']
 
-export async function analyzeProblem(run, llm, agent, signal, input) {
-  const comparison = await run('compare', { ...input, papers_only: true })
-  const rows = comparison.entries.filter(e => e.kind === 'paper' && !e.pending_update &&
-    !['contradicted', 'insufficient'].includes(e.review_status))
-  const report = { problem: input.problem, compared_entries: rows.length, truncated: comparison.truncated, records: [] }
-  if (new Set(rows.map(e => e.digest)).size < 2) return report
+function comparisonConditions(conditions) {
+  if (!conditions || typeof conditions !== 'object') return {}
+  return Object.fromEntries(comparisonFields.flatMap(key => {
+    const item = conditions[key]
+    if (!['match', 'different', 'unknown', 'not_applicable'].includes(item?.assessment) || !cleanText(item?.detail)) return []
+    return [[key, { assessment: item.assessment, detail: item.detail.slice(0, 1900) }]]
+  }))
+}
+
+async function reviewComparison(run, llm, agent, signal, rows, report, pairs) {
+  if (new Set(rows.map(e => e.digest)).size < 2 || pairs?.length === 0) return report
   const candidates = rows.map(({ title, problem, method, claim, condition, evidence }, index) => ({
     index, title, problem, method, claim, condition, evidence: evidence.slice(0, 1500),
   }))
-  const verdict = await structured(llm, agent, signal, compareStudies, { entries: candidates },
-    r => Array.isArray(r.pairs) && r.pairs.length <= 3)
-  for (const pair of verdict.pairs) {
+  const pairKey = (a, b) => JSON.stringify([a, b].sort((x, y) => x - y))
+  const allowed = pairs && new Set(pairs.map(({ left, right }) => pairKey(left, right)))
+  const material = pairs ? { entries: candidates, allowed_pairs: pairs.map(({ left, right }) => [left, right]) } : { entries: candidates }
+  const validPair = pair => {
+    if (!pair || !Number.isInteger(pair.left) || !Number.isInteger(pair.right) ||
+        !cleanText(pair.title) || !cleanText(pair.reason) || !automaticStatuses.includes(pair.status) ||
+        !directions.includes(pair.left_direction) || !directions.includes(pair.right_direction)) return false
     const a = rows[pair.left], b = rows[pair.right]
-    if (!Number.isInteger(pair.left) || !Number.isInteger(pair.right) || !a || !b || a.source_id === b.source_id || a.digest === b.digest) continue
+    return Boolean(a && b && a.source_id !== b.source_id && a.digest !== b.digest &&
+      (!allowed || allowed.has(pairKey(pair.left, pair.right))))
+  }
+  const verdict = await structured(llm, agent, signal, pairs ? compareShortlist : compareStudies, material,
+    r => Array.isArray(r.pairs) && r.pairs.length <= 3 && r.pairs.every(validPair))
+  const seen = new Set()
+  for (const pair of verdict.pairs) {
+    const key = pairKey(pair.left, pair.right)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const a = rows[pair.left], b = rows[pair.right]
     const refs = [[a,pair.left_direction],[b,pair.right_direction]].map(([e,direction]) => ({
       source_id: e.source_id, digest: e.digest, ordinal: e.ordinal, direction,
     }))
     // Automatic pairs are leads. A deliberate review supplies the four
     // comparison dimensions before a pair can be promoted to opposite results.
     const status = pair.status === 'comparable_opposite' ? 'candidate' : pair.status
-    const saved = await run('save_disagreement', { title: pair.title, reason: pair.reason, status, entries: refs })
-    report.records.push({ disagreement_id: saved.disagreement_id, status: saved.effective_status ?? saved.status, title: saved.title })
+    const saved = await run('save_disagreement', { title: pair.title.slice(0, 400), reason: pair.reason.slice(0, 9500),
+      status, entries: refs, conditions: comparisonConditions(pair.conditions) })
+    report.records.push({ disagreement_id: saved.disagreement_id, status: saved.effective_status ?? saved.status, title: saved.title,
+      changed: saved.changed })
   }
   return report
+}
+
+export async function analyzeProblem(run, llm, agent, signal, input) {
+  const comparison = await run('compare', { ...input, papers_only: true })
+  const rows = comparison.entries.filter(e => e.kind === 'paper' && !e.pending_update &&
+    !['contradicted', 'insufficient'].includes(e.review_status))
+  return reviewComparison(run, llm, agent, signal, rows,
+    { problem: input.problem, compared_entries: rows.length, truncated: comparison.truncated, records: [] })
+}
+
+export async function analyzePaper(run, llm, agent, signal, { source_id, digest }) {
+  const input = { source_id, digest }
+  const result = await run('disagreement_candidates', input)
+  const report = { source_id, compared_entries: result.entries.length, compared_pairs: result.pairs.length, records: [] }
+  if (!result.current) return { ...report, completed: false }
+  await reviewComparison(run, llm, agent, signal, result.entries, report, result.pairs)
+  signal.throwIfAborted()
+  const { completed } = await run('disagreement_finish', input)
+  return { ...report, completed }
 }

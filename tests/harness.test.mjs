@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { apply } from '../index.mjs'
 
 // Exercise the registered tools and the real worker with a controlled model.
@@ -19,7 +20,11 @@ function mount(folder, db, counts) {
       if (message.startsWith('提炼')) {
         counts.extract++
         const quote = ['Recovery increased.', 'Recovery decreased.'].find(q => payload.passage.includes(q))
-        const entries = quote ? [{ problem: 'Recovery', method: 'Retrieval', condition: 'Equal budget, baseline A.', claim: quote, evidence: quote }] : []
+        const labels = {
+          'Cross-label A': { problem: 'Recovery with retrieval', method: 'Retrieval intervention' },
+          'Cross-label B': { problem: 'Task completion after recovery', method: 'Retrieval refresh' },
+        }[payload.title] || { problem: 'Recovery', method: 'Retrieval' }
+        const entries = quote ? [{ ...labels, condition: 'Equal budget, baseline A.', claim: quote, evidence: quote }] : []
         if (quote) entries.push({ problem: 'Recovery', claim: 'Success was 60%.', evidence: quote })
         response = { summary: 'draft', entries, no_findings_reason: 'No measured result in this passage.' }
       } else if (message.startsWith('你是独立')) {
@@ -31,7 +36,8 @@ function mount(folder, db, counts) {
       } else {
         counts.compare++
         response = { pairs: [{ left: 0, right: 1, left_direction: 'positive', right_direction: 'negative',
-          status: 'comparable_opposite', title: 'Recovery differs', reason: 'Opposite reported effects; check task and metric.' }] }
+          status: 'comparable_opposite', title: 'Recovery differs', reason: 'Opposite reported effects; check task and metric.',
+          conditions: { budget: { assessment: 'match', detail: 'Equal budget.' } } }] }
       }
       yield { type: 'text-delta', text: JSON.stringify(response), index: 0 }
       yield { type: 'finish', reason: { kind: 'stop' } }
@@ -117,7 +123,7 @@ test('Harness model processing resumes locally and persists reviewed cross-paper
     assert.ok(saved.checkpoints[0].notes.some(note => note.includes('60%')))
     assert.equal((await call('compare', { problem: 'Recovery' })).entries.length, 1)
     assert.ok((await call('search', { query: 'Extended description', include_raw: true })).raw_hits.length)
-    const second = await call('import', { source_id: 'B', kind: 'paper', title: 'Paper B', content: 'Recovery decreased.', analyze_on_publish: true })
+    const second = await call('import', { source_id: 'B', kind: 'paper', title: 'Paper B', content: 'Recovery decreased.' })
     assert.equal(second.processing_error, undefined)
     assert.equal(second.processing.comparison_error, undefined)
     assert.equal(second.processing.comparison.records[0].status, 'candidate')
@@ -137,4 +143,28 @@ test('Harness model processing resumes locally and persists reviewed cross-paper
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test('a background scan compares different labels and saves the comparison conditions', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'dsh-auto-scan-'))
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }))
+  const call = mount(folder, join(folder, 'library.sqlite3'), { extract: 0, audit: 0, compare: 0 })
+  await call('import', { source_id: 'A', title: 'Cross-label A', kind: 'paper', content: 'Recovery increased.', analyze_on_publish: false })
+  await call('import', { source_id: 'B', title: 'Cross-label B', kind: 'paper', content: 'Recovery decreased.', analyze_on_publish: false })
+  assert.equal((await call('compare', { problem: 'Recovery with retrieval' })).source_count, 1)
+  assert.equal((await call('disagreement', { operation: 'list' })).disagreements.length, 0)
+  assert.equal((await call('scan_disagreements', {})).operation, 'scan')
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const report = await call('disagreement', { operation: 'list' })
+    if (report.disagreements.length) {
+      assert.equal(report.disagreements.length, 1)
+      const result = await call('disagreement', { operation: 'read', disagreement_id: report.disagreements[0].disagreement_id })
+      assert.equal(result.effective_status, 'candidate')
+      assert.equal(result.conditions.budget.assessment, 'match')
+      assert.equal(result.entries.length, 2)
+      return
+    }
+    await delay(50)
+  }
+  assert.fail('Scan did not save the result pair')
 })

@@ -267,6 +267,15 @@ def dispatch(request):
         from store import batch
         operation = {"batch_overview": batch.overview, "batch_targets": batch.targets, "batch_failure": batch.record_failure}
         return operation[action](db, **args)
+    if action in {"disagreement_candidates", "disagreement_targets", "disagreement_overview", "disagreement_finish"}:
+        from store import auto_disagreements
+        operations = {
+            "disagreement_candidates": auto_disagreements.candidates,
+            "disagreement_targets": auto_disagreements.targets,
+            "disagreement_overview": auto_disagreements.overview,
+            "disagreement_finish": auto_disagreements.finish,
+        }
+        return operations[action](db, **args)
     if action == "remove":
         return {"removed": library.remove(db, args["source_id"])}
     if action == "graph":

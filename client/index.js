@@ -250,7 +250,7 @@ function createWikiView(React, request, control) {
       message && h('p', { role: 'status' }, message))
   }
 
-  function BatchPanel() {
+  function BatchPanel({ openDifferences }) {
     const [data, setData] = useState(null)
     const [error, setError] = useState('')
     const [sending, setSending] = useState(false)
@@ -278,7 +278,8 @@ function createWikiView(React, request, control) {
     }
     const active = data?.phase === 'running' || data?.phase === 'pausing'
     const phase = { running: '运行中', pausing: '正在暂停', paused: '已暂停', done: '已结束', error: '已中断' }[data?.phase]
-    const operation = { extract: '提炼资料', retry: '重试失败项', index: '论文索引' }[data?.operation]
+    const operation = { extract: '提炼资料', retry: '重试失败项', index: '论文索引', scan: '论文分歧扫描' }[data?.operation]
+    const scan = data?.disagreement_scan
     return h(React.Fragment, null,
       data && box('rw-counts', h('span', null, '待提炼 ', h('b', null, data.pending)),
         h('span', null, '其中失败 ', h('b', null, data.failed))),
@@ -287,11 +288,18 @@ function createWikiView(React, request, control) {
         ' ', button('重试失败项', () => act('retry'), 'rw-btn', { disabled: !data?.failed || active || sending })),
       box('rw-evidence', h('h3', null, '本地论文索引'), h('p', null, '为已导入论文建立语义索引，仅使用本地模型。'),
         button('仅建立索引', () => act('index'), 'rw-btn', { disabled: !data || active || sending })),
+      box('rw-evidence', h('h3', null, '论文分歧扫描'),
+        scan && h('p', null, '已扫描 ' + (scan.total - scan.remaining) + ' / ' + scan.total + ' 篇已发布论文。'),
+        button('扫描待检索论文', () => act('scan'), 'rw-btn', { disabled: !scan?.remaining || active || sending }),
+        ' ', button('查看分歧记录', openDifferences, 'rw-link')),
       phase && h('p', { role: 'status' }, operation + ' · ' + phase,
-        data.current && ' · ' + data.current, data.operation !== 'index' && ' · 完成 ' + data.processed + '，失败 ' + data.errors,
+        data.current && ' · ' + data.current,
+        data.operation === 'scan' ? ' · 已核对 ' + (data.compared_pairs ?? 0) + ' 对证据，新增 ' + (data.new_disagreements ?? 0) + ' 条' :
+          data.operation !== 'index' && ' · 完成 ' + data.processed + '，失败 ' + data.errors,
         data.coverage && ' · 已建索引 ' + data.coverage.indexed_papers + '/' + data.coverage.total_papers + ' 篇'),
       active && button('暂停任务', () => act('pause'), 'rw-btn', { disabled: sending || data.phase === 'pausing' }),
       (error || data?.message) && h('p', { role: 'alert' }, error || data.message),
+      data?.comparison_message && h('p', { role: 'status' }, '部分论文的分歧核对待续，可在这里扫描。' + data.comparison_message),
       button('刷新任务状态', () => { setError(''); setRefresh(n => n + 1) }, 'rw-link'),
       data?.failed > 0 && box('rw-evidence', h('h3', null, '失败的资料'),
         ...data.failures.map(row => h('p', { key: row.source_id }, h('strong', null, row.title), ' · ' + row.reason)),
@@ -496,8 +504,10 @@ function createWikiView(React, request, control) {
             data.entries.length > 0 && h(React.Fragment, null, section('证据', data.entries.length), ...data.entries.map(evidenceCard)),
             data.raw_hits?.length > 0 && h(React.Fragment, null, section('原文命中', data.raw_hits.length),
               box('rw-list', ...data.raw_hits.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.passage, r.status, () => source(r)))))) }
-        case 'differences': return h(React.Fragment, null, data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
-          : empty('还没有分歧记录', '可在 Harness 对话中选择一个研究问题，分析已发布论文的结果差异。'), pages())
+        case 'differences': return h(React.Fragment, null,
+          button('打开论文分歧扫描任务', () => navigate({ screen: 'jobs' }), 'rw-link'),
+          data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
+            : empty('还没有分歧记录', '扫描已发布论文，找出值得对照的结果。'), pages())
         case 'difference': return h(React.Fragment, null,
           box('rw-article-head', badge(data.effective_status), data.stale && h('span', { className: 'rw-meta' }, '原判定为' + STATE[data.status])),
           h('p', { className: 'rw-reason' }, data.reason),
@@ -526,7 +536,7 @@ function createWikiView(React, request, control) {
       h('main', { className: 'rw-main', 'aria-busy': busy },
         trail.length > 0 && button('‹ 返回', previous, 'rw-link rw-back'),
         box('rw-heading', h('h2', null, title), !['discover', 'jobs'].includes(route.screen) && button('刷新', () => setRefresh(prev => prev + 1), 'rw-link')),
-        route.screen === 'jobs' ? h(BatchPanel) : route.screen === 'discover' ? h(Discovery, { query: route.query, data, busy, error: !idle && !busy && response?.error,
+        route.screen === 'jobs' ? h(BatchPanel, { openDifferences: () => navigate({ screen: 'differences', offset: 0 }) }) : route.screen === 'discover' ? h(Discovery, { query: route.query, data, busy, error: !idle && !busy && response?.error,
           openJobs: () => navigate({ screen: 'jobs' }),
           submit: question => question === route.query ? setRefresh(prev => prev + 1) : navigate({ screen: 'discover', query: question }),
           retry: () => setRefresh(prev => prev + 1),

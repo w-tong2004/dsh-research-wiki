@@ -2,7 +2,7 @@ import { createWorkerRuntime } from './runtime-worker.mjs'
 import { lstat, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import { processSource, analyzeProblem } from './processor.mjs'
+import { processSource, analyzePaper, analyzeProblem } from './processor.mjs'
 import { createJobs } from './jobs.mjs'
 
 export const name = 'research-wiki'
@@ -46,7 +46,7 @@ const extractNewSources = 'Set extract=false to register without model calls. Co
 const extractionOptions = {
   extract: flag('Process pending passages during this call (default true).'),
   verify: flag('Check file bytes even if the filesystem reports no change.'),
-  analyze_on_publish: flag('Also check one problem for disagreements on publication (default false).'),
+  analyze_on_publish: flag('Automatically check the published paper for cross-paper disagreements (default true).'),
 }
 const labelType = choice('problem', 'method')
 const refs = object({ source_id: sourceId, digest, ordinal, direction: choice('positive', 'negative', 'neutral', 'unclear') }, ['source_id', 'digest', 'ordinal'])
@@ -83,7 +83,7 @@ const tools = {
     args: object({ source_id: sourceId, digest, offset, limit, natural: flag('Prefer a sentence/paragraph boundary.') }, ['source_id']),
   },
   process: {
-    description: 'Resume automatic chunk extraction and separate evidence assessment for one source using the active model. Repeat until ready. Completed chunks are read from the local checkpoints. After publication, use analyze for research questions that need a comparison.',
+    description: 'Resume extraction and evidence assessment for one source. After publication, check the new paper for cross-paper disagreements. Set analyze_on_publish=false to skip that check.',
     args: object({ source_id: sourceId, max_chunks: integer('Passages per call, 1–8 (default 3).'), analyze_on_publish: extractionOptions.analyze_on_publish }, ['source_id']),
     mutates: true, timeoutMs: 600_000,
   },
@@ -162,6 +162,11 @@ const tools = {
     args: object({ problem: text('Research problem.'), method: text('Optional method filter.'), limit: integer('Maximum evidence entries to assess, 1–40 (default 16).') }, ['problem']),
     mutates: true, timeoutMs: 240_000,
   },
+  scan_disagreements: {
+    description: 'Start or resume a background scan of published local papers for disagreements across differently worded topics. The current writable session is used to review grounded result pairs. Check the Tasks panel for progress.',
+    args: object({}),
+    mutates: true,
+  },
   disagreement: {
     description: 'List, read or explicitly save a persistent disagreement. Supply evidence references from compare. Revising a record needs its id. Stale records must be reassessed. Document each experimental condition before classifying results as comparable and opposite.',
     args: object({ operation: choice('list','read','save'), disagreement_id: text('Record ID.'),
@@ -224,7 +229,7 @@ function installControls(ctx, jobs, runtime) {
       let result
       try {
         const fields = message.payload
-        validate(fields, object({ operation: choice('extract', 'retry', 'pause', 'index', 'analyze'), sessionId: text('Current session'), problem: text('Research problem') },
+        validate(fields, object({ operation: choice('extract', 'retry', 'pause', 'index', 'analyze', 'scan'), sessionId: text('Current session'), problem: text('Research problem') },
           ['operation']), 'control')
         const authorize = () => {
           const agent = ctx.agents.get(fields.sessionId)
@@ -369,9 +374,7 @@ async function executeWiki(action, args, run, llm, exec, extractionRoute) {
     }
     if (state.published_now && withAnalysis) {
       try {
-        const page = await run('page', { page_type: 'source', name: sourceId, limit: 30 })
-        const problem = page.related_pages.find(p => p.page_type === 'problem')
-        if (problem) state.comparison = await analyzeProblem(run, llm, exec.agent, exec.signal, { problem: problem.name, limit: 12 })
+        state.comparison = await analyzePaper(run, llm, exec.agent, exec.signal, state)
       } catch (error) {
         exec.signal.throwIfAborted()
         state.comparison_error = error.message
@@ -382,10 +385,10 @@ async function executeWiki(action, args, run, llm, exec, extractionRoute) {
   if (action === 'process') {
     const budget = args.max_chunks ?? 3
     if (budget > 8) throw new Error('max_chunks must be at most 8.')
-    return process(args.source_id, budget, args.analyze_on_publish === true)
+    return process(args.source_id, budget, args.analyze_on_publish !== false)
   }
   if (action !== 'import' && action !== 'sync') return run(action, args)
-  const { extract = true, analyze_on_publish = false, ...input } = args
+  const { extract = true, analyze_on_publish = true, ...input } = args
   if (input.register_all && args.extract === true) throw new Error('register_all only registers sources. Use the Tasks panel to extract them.')
   const result = await run(action, input)
   if (!extract || input.register_all) return result
@@ -425,10 +428,10 @@ export function apply(ctx, config = {}) {
   ctx.on?.('dispose', () => { jobs.pause(); runtime.dispose() })
   ctx.inject(['connection'], web => installBrowserReader(web, runtime, jobs))
   ctx.inject(['connection', 'agents', 'sandboxPolicy', 'llm'], scope => installControls(scope, jobs, runtime))
-  ctx.inject(toolServices, scope => installTools(scope, runtime, extractionRoute, config.manualTools === true))
+  ctx.inject(toolServices, scope => installTools(scope, runtime, jobs, extractionRoute, config.manualTools === true))
 }
 
-function installTools(ctx, runtime, extractionRoute, manualTools) {
+function installTools(ctx, runtime, jobs, extractionRoute, manualTools) {
   for (const [action, tool] of Object.entries(tools)) {
     if (!manualTools && ['checkpoint', 'finalize', 'commit'].includes(action)) continue
     const toolName = `research_wiki_${action}`
@@ -458,6 +461,15 @@ function installTools(ctx, runtime, extractionRoute, manualTools) {
         if (action === 'discover' && policy.mode === 'read-only') args.build = false
         if (writes(action, args) && policy.mode === 'read-only') {
           throw new Error('This wiki operation writes data and requires a writable Harness session.')
+        }
+        if (action === 'scan_disagreements') {
+          return jobs.start('scan', () => {
+            const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
+            if (!['workspace-write', 'danger-full-access'].includes(policy.mode)) {
+              throw new Error('当前会话只读，无法扫描论文分歧。')
+            }
+            return { agent: exec.agent, llm: ctx.llm }
+          })
         }
         if (args.output_path) args.output_path = await resolveOutputPath(args.output_path, policy)
         if (action === 'remove') {

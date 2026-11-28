@@ -1,4 +1,4 @@
-import { processSource } from './processor.mjs'
+import { analyzePaper, processSource } from './processor.mjs'
 
 // One background run per mounted library. Only completed passages and failed revisions
 // are durable; a new host process waits for an explicit start before calling a model.
@@ -8,7 +8,8 @@ export function createJobs(runtime, extractionRoute) {
 
   async function overview(signal) {
     const totals = await runtime.run('batch_overview', {}, signal)
-    return { ...totals, ...state }
+    const disagreement_scan = await runtime.run('disagreement_overview', {}, signal)
+    return { ...totals, ...state, disagreement_scan }
   }
 
   async function work(operation, authorize, signal) {
@@ -24,6 +25,24 @@ export function createJobs(runtime, extractionRoute) {
       return
     }
     const { agent, llm } = authorize()
+    async function compare(source) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(240_000)])
+      const scopedRun = (action, args) => run(action, args, deadline)
+      const result = await analyzePaper(scopedRun, llm, agent, deadline, source)
+      state.compared_pairs = (state.compared_pairs ?? 0) + result.compared_pairs
+      state.new_disagreements = (state.new_disagreements ?? 0) + result.records.filter(record => record.changed).length
+      return result.completed
+    }
+    if (operation === 'scan') {
+      for (;;) {
+        const sources = await run('disagreement_targets', {})
+        if (!sources.length) return
+        for (const source of sources) {
+          state.current = source.title
+          if (await compare(source)) state.processed++
+        }
+      }
+    }
     const selection = agent.session?.requestHeader?.()?.config
     const route = extractionRoute || (selection?.provider && selection.model ? selection : agent.options)
     if (!route?.model || !route?.provider) throw new Error('请先在当前会话中选择提炼模型。')
@@ -35,8 +54,8 @@ export function createJobs(runtime, extractionRoute) {
       for (const source of sources) {
         cursor = source.source_id
         state.current = source.title
+        let progress
         try {
-          let progress
           do {
             const deadline = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
             const step = async (action, args) => {
@@ -53,13 +72,23 @@ export function createJobs(runtime, extractionRoute) {
           signal.throwIfAborted()
           await run('batch_failure', { source_id: source.source_id, digest: source.digest, reason: String(error.message || error) })
           state.errors++
+          continue
+        }
+        if (progress.published_now) {
+          try {
+            await compare(source)
+          } catch (error) {
+            signal.throwIfAborted()
+            // A comparison failure leaves publication intact and the paper eligible for the scan.
+            state.comparison_message = String(error.message || error)
+          }
         }
       }
     }
   }
 
   function start(operation, authorize) {
-    if (!['extract', 'retry', 'index'].includes(operation)) throw new Error('未知任务。')
+    if (!['extract', 'retry', 'index', 'scan'].includes(operation)) throw new Error('未知任务。')
     if (controller) throw new Error('已有任务在运行，请先暂停。')
     authorize()
     controller = new AbortController()
