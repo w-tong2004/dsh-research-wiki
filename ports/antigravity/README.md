@@ -1,12 +1,12 @@
 # 研究经验库 · Antigravity 本地版
 
-在 Antigravity 对话中检索本机研究资料、查看来源和索引进度，并回到保存的原文核对证据。安装包内包含 MCP 服务和研究经验库技能，论文、笔记和模型权重保存在本机数据目录。
+在支持 MCP Apps 的 Antigravity 桌面版中，展开左侧 **Plugins**，点击 **研究经验库** 即可打开全页。点资料标题阅读原文或证据，使用搜索框查找资料，切换「关系图」查看已提炼的关联。对话中说「打开研究经验库」也可在对话旁浏览。命令行用户可通过原有工具查询资料。[Antigravity 全页与对话面板](https://antigravity.google/docs/mcp-apps/)
 
 ## 本地安装
 
-1. 解压完整安装包。打开解压出的插件目录，确认能看到 `plugin.json`、`mcp_config.json` 和 `server.mjs`。运行环境需要 Node.js 和 Python。本机已有 DSH 配套 Python 时可直接复用。
+1. 解压完整安装包。打开解压出的插件目录，确认能看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。运行环境需要 Node.js 22+ 和 Python 3.10+。本机已有 DSH 配套 Python 时可直接复用。
 2. 只在一个项目试用时，把整个插件目录放入该项目的 `.agents/plugins/research-wiki/`。若希望在所有项目中使用，可放到 `~/.gemini/config/plugins/research-wiki/`。
-3. 打开或重新打开项目，在 **Customizations → Installed** 中查看「研究经验库」。打开新对话，输入“调用研究经验库，显示当前来源数量和索引进度”。首次调用若出现 MCP 审批，核对工具名称和参数后按需允许。
+3. 打开项目，在 **Customizations → Installed** 中查看「研究经验库」。若从旧版升级后左侧尚未出现入口，在该插件的 **MCP → ⋮ → Restart** 重新加载服务。首次调用若出现 MCP 审批，核对工具名称和参数后按需允许。
 
 已装 Antigravity CLI 的用户也可以从解压目录的上一级执行以下命令。
 

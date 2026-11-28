@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | DeepSeek Harness（DSH） | 从侧栏「研究经验库」浏览资料、核对证据，在「任务」里批量提炼或建立索引 | [DSH 0.6.0 · TGZ](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.6.0/dsh-research-wiki-0.6.0.tgz) |
 | Codex | 将「研究经验库」固定在左侧导航，一键浏览资料、搜索原文和查看关系图 | [Codex 0.2.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/codex-v0.2.0/research-wiki-codex-0.2.0.zip) |
-| Antigravity（反重力） | 在对话里查找资料、读取原文、保存笔记或更新来源 | [Antigravity 0.1.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.1.0/research-wiki-antigravity-0.1.0.zip) |
+| Antigravity（反重力） | 点左侧 **Plugins → 研究经验库** 浏览资料、搜索原文和查看关系图；在对话中添加、修改或删除资料 | [Antigravity 0.2.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.2.0/research-wiki-antigravity-0.2.0.zip) |
 
 ## 安装和第一次使用
 
@@ -38,15 +38,24 @@ codex plugin add research-wiki@research-wiki-local
 
 ### Antigravity（反重力）
 
-准备 Node.js 22+ 和 Python 3.10+。解压 Antigravity ZIP，保留整个 `research-wiki` 文件夹，里面应有 `plugin.json`、`mcp_config.json` 和 `server.mjs`。如果已安装 Antigravity CLI，在包含这个文件夹的上一级目录执行以下命令。
+**安装或升级到 0.2.0（Windows）。** 准备 Node.js 22+ 和 Python 3.10+。左侧入口已在 Antigravity 桌面版 2.36.0 实测。
+
+1. 下载并解压 [Antigravity 0.2.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/antigravity-v0.2.0/research-wiki-antigravity-0.2.0.zip)，得到 `research-wiki` 文件夹。里面应能直接看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。
+2. 退出 Antigravity。在文件资源管理器的地址栏输入 `%USERPROFILE%\.gemini\config\plugins`，把整个 `research-wiki` 文件夹复制进去。首次安装时可创建缺少的目录。从 0.1.0 升级时覆盖同名插件文件即可。完成后的清单路径应为 `%USERPROFILE%\.gemini\config\plugins\research-wiki\plugin.json`。
+3. 用平时的桌面快捷方式重新启动 Antigravity。展开左侧 **Plugins**，点击 **研究经验库**。它会在主窗口打开，在资料页和聊天之间切换时，左侧入口会保留。
+
+**打开资料和原文。** 点 **资料**，选择一条来源。已发布的论文会先显示证据，点 **阅读来源原文**，再用 **上一段 / 下一段** 翻读。也可以在顶部搜索框输入标题或原文短语。要添加、修改或删除资料，在可写对话中说明要操作的内容。默认沿用同一 Windows 账户下 DSH 和 Codex 使用的本地库，升级无需搬动数据库。
+
+**用命令行安装。** 如果已经装了 Antigravity CLI，也可在解压后包含 `research-wiki` 文件夹的上一级目录运行以下命令，完成后重新启动桌面版。
 
 ```powershell
 agy plugin validate ./research-wiki --strict
 agy plugin install ./research-wiki
+agy plugin enable research-wiki
 agy plugin list --json
 ```
 
-也可以把整个插件目录放到 `~/.gemini/config/plugins/research-wiki/` 供所有项目使用，或放到当前项目的 `.agents/plugins/research-wiki/`。重新打开项目，在 **Customizations → Installed** 查看插件。在新对话中说 **用研究经验库列出资料数量，再读一篇的原文**。这个版本用对话工具呈现结果。[Antigravity 使用说明](ports/antigravity/README.md)
+**左侧没看到入口时。** 先展开 **Plugins**。如果曾隐藏过入口，打开该分组的 **Show or Hide Plugins** 菜单，勾选 **研究经验库**。若仍未出现，在 **Customizations → Installed** 查看插件是否已启用，核对上面的目录层级后，完全退出并用平时的快捷方式重开。[项目内安装与自定义数据库路径](ports/antigravity/README.md)
 
 ## 三个客户端共用已有资料库
 
@@ -129,7 +138,7 @@ DSH 升级后沿用原库，首次写入时把 SQLite 结构迁移到 v2。语�
 
 ## 从源码构建 Codex 和 Antigravity 版
 
-在仓库根目录运行以下命令。要重建已发布的安装包内容，先检出对应的 Git 标签，Codex 版为 `codex-v0.2.0`，Antigravity 版为 `antigravity-v0.1.0`。日常开发可使用主分支。
+在仓库根目录运行以下命令。要重建已发布的安装包内容，先检出对应的 Git 标签，Codex 版为 `codex-v0.2.0`，Antigravity 版为 `antigravity-v0.2.0`。日常开发可使用主分支。
 
 ```powershell
 npm ci --prefix ports
