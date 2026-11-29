@@ -36,3 +36,21 @@ test('graph layout keeps isolated sources available and excludes dangling associ
   }
   assert.deepEqual(layoutGraph(nodes, edges).points, layout.points)
 })
+
+test('expanding a community preserves existing positions and keeps parallel relations distinct', () => {
+  const domain = { id:'d', type:'domain' }
+  const community = { id:'c', type:'community' }
+  const parent = { id:'hierarchy', source:'c', target:'d', type:'subtopic_of' }
+  const before = layoutGraph([domain, community], [parent])
+  const concept = { id:'p', type:'problem' }
+  const membership = { id:'membership', source:'p', target:'c', type:'member_of' }
+  const related = { id:'related', source:'c', target:'p', type:'subtopic_of' }
+  const after = layoutGraph([domain, community, concept], [parent, membership, related], before.byId)
+  for (const { id } of [domain, community]) {
+    assert.equal(after.byId.get(id).x, before.byId.get(id).x)
+    assert.equal(after.byId.get(id).y, before.byId.get(id).y)
+  }
+  const links = new Map(after.links.map(link => [link.key, link]))
+  assert.notEqual(links.get('membership').lane, -links.get('related').lane)
+  assert.equal(after.byId.size, 3)
+})

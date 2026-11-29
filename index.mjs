@@ -138,6 +138,19 @@ const tools = {
       output_path: text('Optional absolute path to a new .html file. Parent directory must exist.'),
     }),
   },
+  graph_hierarchy: {
+    description: 'Browse domains, communities and ungrouped graph nodes.',
+    args: object({ limit, offset }),
+  },
+  graph_neighbors: {
+    description: 'Expand the one- or two-hop neighborhood of a stable node or wiki page.',
+    args: object({ node_id: text('Stable graph node ID.'), node_type: choice('source','problem','method','gap','claim'),
+      name: text('Source ID or concept label.'), depth: integer('One or two hops.'), limit, offset }),
+  },
+  graph_edge_evidence: {
+    description: 'Read exact, revision-pinned evidence supporting a graph relation.',
+    args: object({ edge_id: text('Stable relation ID from a graph view.'), limit, offset }, ['edge_id']),
+  },
   remove: {
     description: 'Remove a wiki source and its extracted entries when the user requests it. The original file remains on disk. Harness asks the user for one-time approval before deletion.',
     args: object({ source_id: sourceId, expected_digest: digest }, ['source_id']),
@@ -244,7 +257,7 @@ Object.assign(tools, {
 })
 
 const groups = {
-  wiki_query: ['hybrid_search','search','discover','read','sections','progress','status','page','graph','paths','communities','compare','disagreement','ontology_suggest','experience_list','experience_resolve'],
+  wiki_query: ['hybrid_search','search','discover','read','sections','progress','status','page','graph','graph_hierarchy','graph_neighbors','graph_edge_evidence','paths','communities','compare','disagreement','ontology_suggest','experience_list','experience_resolve'],
   wiki_ingest: ['import','sync','process','experience_distill','checkpoint','finalize','commit'],
   wiki_curate: ['review','alias','analyze','ontology_align','ontology_rebuild','compile_wiki','wiki_lint','experience_feedback','remove'],
   wiki_ccfa: ['ccfa_project','ccfa_sync','ccfa_claim','ccfa_audit','ccfa_exemplar','ccfa_novelty','ccfa_monitor','ccfa_gap','ccfa_packet'],
@@ -252,7 +265,7 @@ const groups = {
 }
 
 const browserViews = new Map([
-  ...['hybrid_search', 'paths', 'communities', 'sections', 'wiki_lint', 'experience_list', 'experience_resolve'].map(k => [k, tools[k].args]),
+  ...['graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence', 'hybrid_search', 'paths', 'communities', 'sections', 'wiki_lint', 'experience_list', 'experience_resolve'].map(k => [k, tools[k].args]),
   ['ccfa_project', object({})], ['ccfa_claim', object({ project_id: id }, ['project_id'])],
   ['ccfa_exemplar', object({ query, limit })],
   ['status', tools.status.args], ['page', tools.page.args], ['progress', tools.progress.args],

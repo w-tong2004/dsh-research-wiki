@@ -65,7 +65,7 @@ function readerSelection(viewport, windows, total, revision, selection = viewpor
 export function createReaderViews(React, { request, share, button, badge }) {
   const { createElement: h, useEffect, useLayoutEffect, useMemo, useRef, useState } = React
 
-  function Reader({ route, navigate }) {
+  function Reader({ route, navigate, related }) {
     const { name, digest: routeDigest, label } = route
     const origin = Math.max(0, route.hitStart ?? route.offset ?? 0)
     const first = readerIndex(origin)
@@ -329,6 +329,7 @@ export function createReaderViews(React, { request, share, button, badge }) {
             h('span', { className: 'rw-meta' }, (visible + 1) + ' / ' + count),
             button('下一段', () => goTo((visible + 1) * READER_CHARS), 'rw-btn', { disabled: visible + 1 >= count }))),
         h('aside', { className: 'rw-reader-side rw-reader-evidence', 'aria-label': '关联证据' },
+          related,
           h('h3', null, physical ? '本页证据' : '本段证据'),
           nearby?.length ? nearby.map(item => h('article', { key: item.ordinal, className: 'rw-reader-citation' },
             badge(item.review_status),

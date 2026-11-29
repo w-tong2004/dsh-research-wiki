@@ -11,6 +11,7 @@ const nf = new Intl.NumberFormat('zh-CN')
 const initial = { screen: 'sources', offset: 0 }
 const masterScreens = new Set(['sources', 'search', 'differences', 'discover', 'hybrid'])
 const inspectorScreens = new Set(['page', 'progress', 'difference', 'sections'])
+const localGraphTypes = new Set(['source', 'problem', 'method', 'gap', 'claim'])
 const allStyles = [wikiStyles, graphStyles, readerStyles].join('\n')
 
 function payload(route, browseOnly) {
@@ -37,7 +38,9 @@ function payload(route, browseOnly) {
     case 'compare': return ['compare', { problem: name, limit: 40 }]
     case 'differences': return ['list_disagreements', { limit: SIZE, offset }]
     case 'difference': return ['read_disagreement', { disagreement_id: name }]
-    case 'graph': return ['graph', { limit: 100, ...(!query && route.mode !== 'evidence' && { overview: true }), ...(query ? { query } : {}) }]
+    case 'graph': return query || route.mode === 'evidence'
+      ? ['graph', { limit: 100, ...(query && { query }) }]
+      : ['graph_hierarchy', { limit: 60 }]
     default: throw new Error('未知 Wiki 页面')
   }
 }
@@ -52,10 +55,17 @@ export function createWikiView(React, request, control, { browseOnly = false, st
   const empty = (title, detail) => box('rw-empty', h('h3', null, title), detail && h('p', null, detail))
   const section = (title, count) => h('h3', { className: 'rw-section-title' }, title, count != null && h('small', null, nf.format(count)))
   const { requestKey, useRequest, read, useHoverPreview, TopSearch, Palette, Icon, Skeleton } = createWorkbench(React, request)
-  const { Graph, Paths } = createGraphViews(React)
+  const { Graph, LocalGraph, Paths } = createGraphViews(React)
   const listeners = new Set()
   function inform(update) { listeners.forEach(listener => listener(update)) }
   const available = () => collaboration?.getCapabilities() || {}
+
+  function DetailLocalGraph({ anchor, navigate, open, refresh }) {
+    const [expanded, setExpanded] = useState(false)
+    return h('details', { className: 'rw-graph-local', onToggle: event => setExpanded(event.currentTarget.open) },
+      h('summary', null, '局部关系图'),
+      expanded && h(LocalGraph, { key: refresh, anchor, request: read, navigate, open }))
+  }
 
   async function share(text, kind) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('当前没有可附加的内容。')
@@ -402,6 +412,11 @@ export function createWikiView(React, request, control, { browseOnly = false, st
     const openAnchor = e => navigate({ screen: 'passage', name: e.source_id, label: e.title || e.source_id,
       digest: e.digest, offset: Math.max(0, (e.evidence_start ?? e.start ?? 0) - 90),
       hitStart: e.evidence_start ?? e.start, hitText: e.evidence_quote || e.evidence || e.quote })
+    const detailGraph = (type, name, title = name) => h(DetailLocalGraph, {
+      key: requestKey([type, name]),
+      anchor: type === 'source' ? { type, sourceId: name, label: title } : { type, label: name },
+      navigate, open: openAnchor, refresh,
+    })
 
     const choices = (entries, value, change, label) => h('div', { className: 'rw-filter-group', role: 'group', 'aria-label': label },
       ...entries.map(([id, caption]) => button(caption, () => change(id), 'rw-chip', { key:id, 'aria-pressed':value === id })))
@@ -506,6 +521,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
             data.pending_update && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.name}), 'rw-link'),
             button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:pageDigest, label:data.title || route.label }), 'rw-link')),
           data.summary && h(React.Fragment, null, section('摘要'), h('p', { className: 'rw-reason' }, data.summary)),
+          localGraphTypes.has(route.type) && detailGraph(route.type, route.name, data.title),
           section('证据', data.entry_count),
           data.entries.length ? data.entries.map(evidenceCard) : empty('暂无证据条目', data.no_findings_reason),
           data.related_pages.length > 0 && h(React.Fragment, null, section('关联页面'),
@@ -533,7 +549,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
           data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
             : empty('还没有分歧记录', '扫描已发布论文，找出值得对照的结果。'), pages())
         case 'difference': return h(Difference, { data, route, openAnchor, evidenceCard, source })
-        case 'graph': return h(Graph, { key, data, navigate, route, open:openAnchor })
+        case 'graph': return h(Graph, { key: requestKey([key, refresh]), data, navigate, route, open:openAnchor, request: read })
       }
     }
     const active = PRIMARY[route.screen] ? route.screen : route.screen === 'difference' ? 'differences' :
@@ -563,7 +579,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
     })
     let main
     if (route.screen === 'passage') {
-      main = h(Reader, { key, route, navigate })
+      main = h(Reader, { key, route, navigate, related: detailGraph('source', route.name, route.label) })
     } else if (route.screen === 'jobs' && !browseOnly) {
       main = h(BatchPanel, { openDifferences:() => navigate({ screen:'differences', offset:0 }) })
     } else if (route.screen === 'discover') {

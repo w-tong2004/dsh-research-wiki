@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
+from threading import Lock
 import weakref
 
 
@@ -59,6 +60,7 @@ class _CacheFolder:
             prefix="dsh-bge-vectors-", ignore_cleanup_errors=True
         )
         self.path = Path(temp.name)
+        self.lock = Lock()
         # Eviction can race a reader. The mapped view keeps this owner alive
         # until it releases the snapshot, then explicitly closes the directory.
         weakref.finalize(self, temp.cleanup)
@@ -82,31 +84,28 @@ def _mapped(conn, model, dim, np):
     ).fetchone()[0]
     if not size:
         return None
-    if not path.exists():
-        # Private per-call path also permits two queries for the same snapshot.
-        with tempfile.NamedTemporaryFile(dir=root.path, delete=False) as temp:
-            pending = Path(temp.name)
-        try:
-            matrix = np.memmap(pending, dtype=dtype, mode="w+", shape=(size,))
-            for i, (cid, level, paper, blob) in enumerate(
-                conn.execute(
-                    """SELECT c.chunk_id,c.level,
-                    s.kind='paper',c.vector FROM bge_chunks c JOIN sources s USING(source_id)
-                    WHERE model=? ORDER BY c.chunk_id""",
-                    (model,),
-                )
-            ):
-                matrix[i] = (cid, level, paper, np.frombuffer(blob, dtype="<f4"))
-            matrix.flush()
-            del matrix
-            if not path.exists():
-                try:
-                    pending.rename(path)
-                except FileExistsError:
-                    pass
-        finally:
-            pending.unlink(missing_ok=True)
-    mapped = np.memmap(path, dtype=dtype, mode="r", shape=(size,))
+    # Keep the snapshot closed to new readers while its Windows file is renamed.
+    with root.lock:
+        if not path.exists():
+            with tempfile.NamedTemporaryFile(dir=root.path, delete=False) as temp:
+                pending = Path(temp.name)
+            try:
+                matrix = np.memmap(pending, dtype=dtype, mode="w+", shape=(size,))
+                for i, (cid, level, paper, blob) in enumerate(
+                    conn.execute(
+                        """SELECT c.chunk_id,c.level,
+                        s.kind='paper',c.vector FROM bge_chunks c JOIN sources s USING(source_id)
+                        WHERE model=? ORDER BY c.chunk_id""",
+                        (model,),
+                    )
+                ):
+                    matrix[i] = (cid, level, paper, np.frombuffer(blob, dtype="<f4"))
+                matrix.flush()
+                del matrix
+                pending.rename(path)
+            finally:
+                pending.unlink(missing_ok=True)
+        mapped = np.memmap(path, dtype=dtype, mode="r", shape=(size,))
     mapped._scratch_owner = root
     return mapped
 

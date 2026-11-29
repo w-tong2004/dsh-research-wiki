@@ -42,9 +42,35 @@ const graphStates = {
   candidate:'待核对', different_conditions:'实验条件不同', comparable_opposite:'可比且方向相反',
   insufficient_evidence:'证据不足', needs_review:'来源已变，需要复核',
 }
+const graphRelations = {
+  has_entry:'包含证据', studies:'研究问题', uses:'采用方法', finding:'发现', supports:'支持', gap:'研究空白',
+  identifies_gap:'研究空白', finds:'发现', reports:'发现', raises_gap:'研究空白', cites:'引用', co_cited:'共同被引',
+  disagreement:'研究分歧', disagrees:'研究分歧', compares:'对照', belongs_to:'归属', groups:'包含子社区',
+  member_of:'所在社区', subtopic_of:'上层概念', grounded_in:'来源',
+}
+const evidenceDirections = { positive:'正向', negative:'负向', neutral:'中性', unclear:'方向不明' }
 const graphGoldenAngle = Math.PI * (3 - Math.sqrt(5))
 const graphNumber = new Intl.NumberFormat('zh-CN')
 const clampGraph = (value, min, max) => Math.max(min, Math.min(max, value))
+
+function graphEdgeKey(edge) {
+  return edge.id ?? JSON.stringify([edge.source, edge.target, edge.type ?? 'associated'])
+}
+
+function graphSelection(data, addition) {
+  const nodes = new Map(data.nodes.map(node => [node.id, node]))
+  const edges = new Map(data.edges.map(edge => [graphEdgeKey(edge), edge]))
+  for (const node of addition.nodes) nodes.set(node.id, { ...nodes.get(node.id), ...node })
+  for (const edge of addition.edges) edges.set(graphEdgeKey(edge), edge)
+  return { ...data, ...addition, nodes: [...nodes.values()], edges: [...edges.values()] }
+}
+
+function graphSegmentDistance(x, y, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay
+  const length = dx * dx + dy * dy
+  const t = length === 0 ? 0 : clampGraph(((x - ax) * dx + (y - ay) * dy) / length, 0, 1)
+  return Math.hypot(x - (ax + t * dx), y - (ay + t * dy))
+}
 
 function graphNeighbors(nodes, edges) {
   const neighbors = new Map(nodes.map(node => [node.id, new Set()]))
@@ -83,9 +109,11 @@ function graphBounds(points) {
 
 // Seed clusters around actual source nodes, then relax springs and local repulsion.
 // The grid avoids an all-pairs force pass when hundreds of findings are displayed.
-export function layoutGraph(nodes, edges) {
+export function layoutGraph(nodes, edges, previous) {
+  if (!nodes.length) return { points: [], byId: new Map(), links: [], neighbors: new Map(), bounds: graphBounds([]) }
   const neighbors = graphNeighbors(nodes, edges)
-  const roots = nodes.filter(node => node.type === 'source')
+  const tiers = nodes.filter(node => node.type === 'domain' || node.type === 'community')
+  const roots = tiers.length ? tiers : nodes.filter(node => node.type === 'source')
   const anchor = new Map(roots.map(node => [node.id, node.id]))
   for (const [id, source] of anchor) {
     for (const next of neighbors.get(id) ?? []) {
@@ -119,9 +147,29 @@ export function layoutGraph(nodes, edges) {
     }
   }
   const byId = new Map(points.map(point => [point.node.id, point]))
+  for (const [index, point] of points.entries()) {
+    const old = previous?.get(point.node.id)
+    if (old) {
+      Object.assign(point, { x:old.x, y:old.y, x0:old.x, y0:old.y, fixed:true })
+      continue
+    }
+    const parent = [...neighbors.get(point.node.id)].map(id => previous?.get(id)).find(Boolean)
+    if (!parent) continue
+    const angle = index * graphGoldenAngle
+    Object.assign(point, { x:parent.x + Math.cos(angle) * 42, y:parent.y + Math.sin(angle) * 42, x0:parent.x, y0:parent.y })
+  }
+  const tracks = new Map()
   const links = edges.flatMap(edge => {
     const from = byId.get(edge.source), to = byId.get(edge.target)
-    return from && to && from !== to ? [{ from, to, edge }] : []
+    if (!from || !to || from === to) return []
+    const link = { from, to, edge, key:graphEdgeKey(edge), lane:0 }
+    const pair = JSON.stringify([edge.source, edge.target].sort())
+    if (!tracks.has(pair)) tracks.set(pair, [])
+    tracks.get(pair).push(link)
+    return [link]
+  })
+  for (const track of tracks.values()) track.forEach((link, index) => {
+    link.lane = (index - (track.length - 1) / 2) * (link.edge.source < link.edge.target ? 1 : -1)
   })
   const cellSize = 37
   for (let pass = 0; pass < 24; pass++) {
@@ -159,6 +207,7 @@ export function layoutGraph(nodes, edges) {
       to.fy -= dy * pull
     }
     for (const point of points) {
+      if (point.fixed) continue
       point.x += clampGraph(point.fx, -9, 9)
       point.y += clampGraph(point.fy, -9, 9)
     }
@@ -176,6 +225,7 @@ export const graphStyles = `
 .rw-network-stage {position:relative;height:clamp(320px, 53vh, 530px);overflow:hidden;border:1px solid var(--rw-line);border-radius:10px;background:radial-gradient(circle,var(--rw-line) 1px,transparent 1.5px) 0 0/18px 18px,var(--rw-paper)}
 .rw-network-canvas {display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-2px}
 .rw-network-canvas:active {cursor:grabbing}
+.rw-network-canvas[data-target] {cursor:pointer}
 .rw-network-canvas:focus-visible {outline:2px solid var(--rw-accent)}
 .rw-network-minimap {position:absolute;bottom:10px;right:10px;display:block;width:126px;height:84px;padding:0;background:var(--rw-paper);border:1px solid var(--rw-line);border-radius:6px;overflow:hidden}
 .rw-network-minimap canvas {width:100%;height:100%;display:block}
@@ -188,8 +238,28 @@ export const graphStyles = `
 .rw-network-near .rw-chip,.rw-network-results .rw-chip {max-width:100%;text-align:left;white-space:normal;line-height:1.35;overflow-wrap:anywhere}
 .rw-network-near .rw-chip {font-size:12px}
 .rw-network-legend {gap:11px;color:var(--rw-muted);font-size:12px}
+.rw-network-legend .rw-chip[aria-pressed=true] .rw-network-tag {color:inherit}
+.rw-network-legend .rw-chip[aria-pressed=false] {opacity:.65}
 .rw-network-tag {display:inline-flex;align-items:center;gap:5px;color:var(--rw-muted);font-size:12px}
 .rw-network-dot {width:8px;height:8px;border-radius:50%;background:light-dark(var(--graph-light),var(--graph-dark));flex:none}
+.rw-network-relations {display:grid;gap:5px}
+.rw-network-relations .rw-btn {overflow-wrap:anywhere;text-align:left}
+.rw-network-relations .rw-btn[aria-pressed=true] {border-color:var(--rw-accent);background:var(--rw-paper)}
+.rw-graph-evidence {min-width:0;margin-block-start:4px;padding-block-start:10px;border-block-start:1px solid var(--rw-line)}
+.rw-graph-evidence h4,.rw-graph-evidence p {margin:0 0 5px}
+.rw-graph-evidence h4,.rw-network-inspector h3 {overflow-wrap:anywhere}
+.rw-graph-evidence blockquote {margin:8px 0}
+.rw-graph-local {container-type:inline-size;min-width:0;margin:0 0 16px;padding:12px;border:1px solid var(--rw-line);border-radius:9px}
+.rw-graph-local summary {cursor:pointer;font-weight:600}
+.rw-graph-local-inner {display:grid;gap:8px;margin-top:10px}
+.rw-graph-local .rw-network-main {grid-template-columns:minmax(0,1fr) minmax(165px,35%)}
+.rw-graph-local .rw-network-stage {height:284px}
+.rw-graph-local .rw-network-inspector {max-height:284px}
+.rw-network-table {overflow:auto;max-height:490px;border:1px solid var(--rw-line);border-radius:8px}
+.rw-network-table table {width:100%;border-collapse:collapse;text-align:start;font-size:13px}
+.rw-network-table th,.rw-network-table td {padding:7px;border-block-end:1px solid var(--rw-line)}
+.rw-network-table th {position:sticky;top:0;background:var(--rw-wash)}
+.rw-network-table tr[aria-selected=true] {background:var(--rw-tint)}
 .rw-path-graph {display:flex;align-items:center;gap:0;overflow:auto;list-style:none;margin:0;padding:12px;background:var(--rw-wash);border:1px solid var(--rw-line);border-radius:9px}
 .rw-path-graph li {display:flex;align-items:center;flex:none}
 .rw-path-card {display:grid;gap:7px;min-height:83px;width:174px;padding:8px 11px;border:1px solid var(--rw-line);border-radius:8px;background:var(--rw-paper);text-align:left;overflow-wrap:anywhere;font:inherit;color:inherit}
@@ -198,14 +268,18 @@ export const graphStyles = `
 .rw-path-connector {position:relative;width:68px;min-width:68px;text-align:center;color:var(--rw-muted);font-size:10px}
 .rw-path-connector::after {content:'⟶';display:block;color:var(--rw-accent);font-size:20px}
 @container (max-width: 740px) {
-  .rw-network-main {grid-template-columns:minmax(0,1fr)}
-  .rw-network-inspector {max-height:none}
+  .rw-network-main,.rw-graph-local .rw-network-main {grid-template-columns:minmax(0,1fr)}
+  .rw-network-inspector,.rw-graph-local .rw-network-inspector {max-height:none}
 }
 @container (max-width: 420px) {
   .rw-network-stage {height:350px}
   .rw-network-minimap {width:90px;height:64px}
   .rw-network-tools form {width:100%}
   .rw-network-tools input {flex:1;width:0}
+}
+@container (max-width: 355px) {
+  .rw-network-minimap {display:none}
+  .rw-network-nav .rw-network-tag {display:none}
 }
 `
 
@@ -225,15 +299,34 @@ export function createGraphViews(React) {
   const caption = (node, byId) => node.type === 'entry' && node.source_id
     ? [byId.get('source:' + node.source_id)?.label, node.label].filter(Boolean).join(' · ')
     : node.label
+  const nodeLabel = (id, byId) => byId.has(id) ? caption(byId.get(id), byId) : id
+  const relationName = edge => graphRelations[edge.type] || '关联'
+  const relationLabel = (edge, byId) =>
+    [nodeLabel(edge.source, byId), relationName(edge), nodeLabel(edge.target, byId)].join(' · ')
+  const pageError = error => error?.message || '请重新加载。'
 
-  function GraphCanvas({ layout, chosen, choose, focus, clear, hops }) {
+  function GraphCanvas({ layout, chosen, choose, selectedEdge, chooseEdge, expand, focus, clear, hops }) {
     const canvasRef = useRef(), mapRef = useRef(), stageRef = useRef(), pointer = useRef(), nextFrame = useRef()
     const [size, setSize] = useState({ width: 1, height: 1 })
     const [camera, move] = useState({ x: 0, y: 0, zoom: 1 })
     const [hover, setHover] = useState(null)
-    const distances = useMemo(() => graphDistances(layout.neighbors, chosen, hops), [layout, chosen, hops])
+    const fittedSize = useRef(null)
+    const hoveredNode = hover?.kind === 'node' ? hover.id : null
+    const hoveredEdge = hover?.kind === 'edge' ? hover.id : null
+    const spotlight = hoveredNode ?? chosen
+    const distances = useMemo(() => graphDistances(layout.neighbors, spotlight, hoveredNode ? 1 : hops), [layout, spotlight, hops, hoveredNode])
     const fit = () => move(graphFit(layout, size.width, size.height))
     const center = (at, zoom = camera.zoom) => move({ zoom, x: size.width / 2 - at.x * zoom, y: size.height / 2 - at.y * zoom })
+    const importance = point => point.node.paper_count ?? layout.neighbors.get(point.node.id)?.size ?? 0
+    const radiusFor = (point, active = false) => clampGraph(3.7 + Math.sqrt(importance(point)) * .92, 4, 13) + (active ? 2 : 0)
+    function segment(link) {
+      const { from, to, lane } = link
+      const { zoom, x, y } = camera
+      const dx = to.x - from.x, dy = to.y - from.y
+      const length = Math.hypot(dx, dy) || 1
+      const sx = -dy / length * lane * 9, sy = dx / length * lane * 9
+      return [from.x * zoom + x + sx, from.y * zoom + y + sy, to.x * zoom + x + sx, to.y * zoom + y + sy]
+    }
     useEffect(() => {
       const inner = stageRef.current
       if (!inner) return
@@ -245,12 +338,20 @@ export function createGraphViews(React) {
       return () => observer.disconnect()
     }, [])
     useEffect(() => {
-      fit()
+      if (size.width < 2 || size.height < 2 || !layout.points.length) return
+      const previousSize = fittedSize.current
+      fittedSize.current = size
+      if (!previousSize) {
+        fit()
+      } else if (size.width !== previousSize.width || size.height !== previousSize.height) {
+        move(old => ({ ...old, x:old.x + (size.width - previousSize.width) / 2,
+          y:old.y + (size.height - previousSize.height) / 2 }))
+      }
     }, [layout, size])
     useEffect(() => {
       const point = focus && layout.byId.get(focus.id)
-      if (point) center(point, Math.max(camera.zoom, .82))
-    }, [focus])
+      if (point && size.width > 1 && size.height > 1) center(point, Math.max(camera.zoom, .82))
+    }, [focus, size.width > 1 && size.height > 1])
     const zoomAt = (factor, x = size.width / 2, y = size.height / 2) => move(old => {
       const zoom = clampGraph(old.zoom * factor, .08, 5)
       const scale = zoom / old.zoom
@@ -291,27 +392,47 @@ export function createGraphViews(React) {
         }
         const ctx = setup(screen, size.width, size.height)
         const { x, y, zoom } = camera
-        ctx.strokeStyle = ink
-        ctx.lineWidth = 1
-        for (const { from, to } of layout.links) {
-          const ax = from.x * zoom + x, ay = from.y * zoom + y
-          const bx = to.x * zoom + x, by = to.y * zoom + y
+        for (const link of layout.links) {
+          const { from, to, edge, key } = link
+          const [ax, ay, bx, by] = segment(link)
           if (!visible(ax, ay) && !visible(bx, by)) continue
-          ctx.globalAlpha = !chosen ? .24 : distances.has(from.node.id) && distances.has(to.node.id) ? .62 : .075
+          const emphasis = key === selectedEdge || key === hoveredEdge
+          const opposite = edge.status === 'comparable_opposite'
+          const different = edge.status === 'different_conditions'
+          ctx.strokeStyle = opposite ? (variant ? '#ff7e92' : '#ad1834') : different
+            ? (variant ? '#f2ad5f' : '#915719') : ink
+          ctx.lineWidth = emphasis ? 2.7 : opposite ? 1.55 : 1
+          ctx.setLineDash(opposite ? [6, 4] : [])
+          ctx.globalAlpha = emphasis ? 1 : !spotlight ? .37 : distances.has(from.node.id) && distances.has(to.node.id) ? .76 : .12
           ctx.beginPath()
           ctx.moveTo(ax, ay)
           ctx.lineTo(bx, by)
           ctx.stroke()
+          if (edge.directed && (emphasis || zoom >= .78)) {
+            const angle = Math.atan2(by - ay, bx - ax), radius = radiusFor(to) + 1
+            const px = bx - Math.cos(angle) * radius, py = by - Math.sin(angle) * radius
+            ctx.setLineDash([])
+            ctx.beginPath()
+            ctx.moveTo(px - Math.cos(angle - .55) * 7, py - Math.sin(angle - .55) * 7)
+            ctx.lineTo(px, py)
+            ctx.lineTo(px - Math.cos(angle + .55) * 7, py - Math.sin(angle + .55) * 7)
+            ctx.stroke()
+          }
         }
+        ctx.setLineDash([])
         ctx.font = '12px ' + (skin.fontFamily || 'system-ui')
+        const labels = []
+        const activeLink = selectedEdge && layout.links.find(link => link.key === selectedEdge)
         for (const point of layout.points) {
           const { node } = point
           const px = point.x * zoom + x, py = point.y * zoom + y
           if (!visible(px, py)) continue
-          const active = [chosen, hover].includes(node.id)
+          const active = [chosen, hoveredNode].includes(node.id)
+          const connectedToSelection = activeLink &&
+            (activeLink.from.node.id === node.id || activeLink.to.node.id === node.id)
           const close = distances.has(node.id)
-          const radius = active ? 8 : node.type === 'source' ? 6 : close ? 5 : 4
-          ctx.globalAlpha = !chosen || active || close ? 1 : .24
+          const radius = radiusFor(point, active)
+          ctx.globalAlpha = !spotlight || active || close || connectedToSelection ? 1 : .14
           ctx.fillStyle = color(node)
           ctx.beginPath()
           ctx.arc(px, py, radius, 0, 2 * Math.PI)
@@ -323,17 +444,32 @@ export function createGraphViews(React) {
             ctx.arc(px, py, radius + 4, 0, 2 * Math.PI)
             ctx.stroke()
           }
-          if (active || (zoom > .74 && (!chosen || close) && node.type !== 'entry' && (node.type === 'source' || zoom > 1.3))) {
-            const visibleLabel = Array.from(node.label ?? '')
-            const text = visibleLabel.length > 29 ? visibleLabel.slice(0, 28).join('') + '…' : node.label
-            ctx.lineWidth = 3
-            ctx.strokeStyle = bg
-            ctx.strokeText(text ?? '', px + radius + 5, py + 4)
-            ctx.fillStyle = ink
-            ctx.fillText(text ?? '', px + radius + 5, py + 4)
+          if (active || connectedToSelection || (!spotlight || close) && node.type !== 'entry') {
+            labels.push({ point, x:px + radius + 5, y:py + 4, active:active || connectedToSelection,
+              priority:node.type === 'domain' || node.type === 'community' ? 10 : 0 })
           }
         }
-        const mw = overview.clientWidth || 126, mh = overview.clientHeight || 84
+        const occupied = []
+        const cap = zoom > 1.3 ? 85 : zoom > .64 ? 34 : 11
+        labels.sort((a,b) => Number(!!b.active) - Number(!!a.active) ||
+          b.priority - a.priority || importance(b.point) - importance(a.point))
+        for (const label of labels.slice(0, cap)) {
+          const headline = Array.from(label.point.node.label ?? '')
+          const maxLength = label.active ? 54 : zoom > 1 ? 38 : 24
+          const text = headline.length > maxLength ? headline.slice(0, maxLength - 1).join('') + '…' : headline.join('')
+          const box = { x:label.x, top:label.y - 13, width:ctx.measureText(text).width, bottom:label.y + 3 }
+          if (!label.active && occupied.some(b => b.x < box.x + box.width + 4 && box.x < b.x + b.width + 4 &&
+            b.top < box.bottom && box.top < b.bottom)) continue
+          occupied.push(box)
+          ctx.globalAlpha = 1
+          ctx.lineWidth = 3
+          ctx.strokeStyle = bg
+          ctx.strokeText(text, label.x, label.y)
+          ctx.fillStyle = ink
+          ctx.fillText(text, label.x, label.y)
+        }
+        if (!overview.clientWidth) return
+        const mw = overview.clientWidth, mh = overview.clientHeight
         const mini = setup(overview, mw, mh)
         const scale = Math.min((mw - 10) / layout.bounds.width, (mh - 10) / layout.bounds.height)
         const mx = (mw - layout.bounds.width * scale) / 2 - layout.bounds.left * scale
@@ -350,16 +486,25 @@ export function createGraphViews(React) {
       }
       nextFrame.current = requestAnimationFrame(draw)
       return () => cancelAnimationFrame(nextFrame.current)
-    }, [layout, size, camera, distances, chosen, hover])
+    }, [layout, size, camera, distances, chosen, hoveredNode, hoveredEdge, selectedEdge, spotlight])
     const locate = event => {
       const box = event.currentTarget.getBoundingClientRect()
       const x = event.clientX - box.left, y = event.clientY - box.top
-      let best = null, distance = 13
+      let best = null, distance = Infinity
       for (const point of layout.points) {
         const delta = Math.hypot(x - (point.x * camera.zoom + camera.x), y - (point.y * camera.zoom + camera.y))
+        if (delta <= radiusFor(point, chosen === point.node.id) + 4 && delta < distance) {
+          distance = delta
+          best = {kind:'node',id:point.node.id}
+        }
+      }
+      if (best || !chooseEdge) return best
+      distance = 6
+      for (const link of layout.links) {
+        const delta = graphSegmentDistance(x, y, ...segment(link))
         if (delta < distance) {
           distance = delta
-          best = point.node.id
+          best = {kind:'edge',id:link.key}
         }
       }
       return best
@@ -367,7 +512,8 @@ export function createGraphViews(React) {
     return h('div', { className: 'rw-network-stage', ref: stageRef },
       h('canvas', {
         ref: canvasRef, className: 'rw-network-canvas', tabIndex: 0, role: 'img',
-        'aria-label': '关系图画布。可缩放、拖拽平移，也可用节点搜索定位。',
+        'aria-label': '关系图画布。可点节点或连线，缩放、拖拽平移，也可用节点搜索定位。',
+        'data-target': hover?.kind,
         onPointerDown: event => {
           if (event.button !== 0) return
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -375,7 +521,10 @@ export function createGraphViews(React) {
         },
         onPointerMove: event => {
           const at = pointer.current
-          if (!at) return setHover(locate(event))
+          if (!at) {
+            const found = locate(event)
+            return setHover(value => value?.id === found?.id && value?.kind === found?.kind ? value : found)
+          }
           const x = event.clientX, y = event.clientY
           const dx = x - at.x, dy = y - at.y
           pointer.current = { ...at, x, y }
@@ -386,9 +535,14 @@ export function createGraphViews(React) {
           pointer.current = null
           if (at && Math.hypot(event.clientX - at.startX, event.clientY - at.startY) < 5) {
             const found = locate(event)
-            if (found) choose(found)
+            if (found?.kind === 'node') choose(found.id)
+            else if (found?.kind === 'edge') chooseEdge(found.id)
             else clear()
           }
+        },
+        onDoubleClick: event => {
+          const found = locate(event)
+          if (expand && found?.kind === 'node') expand(found.id)
         },
         onPointerCancel: () => { pointer.current = null },
         onPointerLeave: () => setHover(null),
@@ -421,9 +575,112 @@ export function createGraphViews(React) {
         } }, h('canvas', { ref: mapRef, 'aria-hidden': true })))
   }
 
-  function Inspector({ selected, dataMap, layout, fullLayout, pick, openNode, openEvidence, traceEvidence, hops }) {
+  function useGraphRead(request, action, options) {
+    const key = options ? JSON.stringify(options) : ''
+    const [result, setResult] = useState(null)
+    useEffect(() => {
+      if (!request || !key) return
+      const controller = new AbortController()
+      request(action, JSON.parse(key), controller.signal).then(
+        data => { if (!controller.signal.aborted) setResult({ key, data }) },
+        error => { if (!controller.signal.aborted) setResult({ key, error }) })
+      return () => controller.abort()
+    }, [request, action, key])
+    const current = result?.key === key ? result : null
+    return { data:current?.data, error:current?.error, pending:!!request && !!key && !current }
+  }
+
+  function relationEvidence(item, dataMap) {
+    return { ...item, title:item.title || dataMap.get('source:' + item.source_id)?.label }
+  }
+
+  function openGraphEvidence(navigate, open, item) {
+    if (open) return open(item)
+    return navigate({ screen:'passage', name:item.source_id, digest:item.digest,
+      offset:Math.max(0, item.evidence_start - 80), label:item.title,
+      hitStart:item.evidence_start, hitText:item.evidence })
+  }
+
+  function graphNodeRoute(node, dataMap) {
+    if (!node) return null
+    if (node.type === 'disagreement' && node.disagreement_id) {
+      return { screen:'difference', name:node.disagreement_id, label:node.label }
+    }
+    if ((node.type === 'source' || node.type === 'entry') && node.source_id) {
+      return { screen:'page', type:'source', name:node.source_id,
+        label:node.type === 'source' ? node.label : dataMap.get('source:' + node.source_id)?.label }
+    }
+    if (['problem', 'method', 'gap', 'claim'].includes(node.type)) {
+      return { screen:'page', type:node.type, name:node.label, label:node.label }
+    }
+    if (node.type === 'community' && node.label_type) {
+      return { screen:'communities', type:node.label_type, name:node.label, label:node.label }
+    }
+    return null
+  }
+
+  function Relations({ layout, dataMap, selectedNode, selectedEdge, chooseEdge }) {
+    const choices = selectedNode ? layout.links.filter(({edge}) =>
+      edge.source === selectedNode || edge.target === selectedNode) : layout.links
+    const [limit, setLimit] = useState(10)
+    if (!choices.length) return null
+    return h('div', { className:'rw-network-relations', 'aria-label':'关系边' },
+      h('p', { className:'rw-meta' }, '关系边 · ' + graphNumber.format(choices.length)),
+      choices.slice(0, limit).map(({edge, key}) => btn(relationLabel(edge, dataMap), () => chooseEdge(key),
+        { key, 'data-graph-edge':key, 'aria-pressed':key === selectedEdge })),
+      choices.length > limit && btn('显示更多关系', () => setLimit(limit + 10)))
+  }
+
+  function EdgeInspector({ edge, dataMap, request, openEvidence, openDifference, clear }) {
+    const [offset, setOffset] = useState(0)
+    const limit = 12
+    const { data, error, pending } = useGraphRead(request, 'graph_edge_evidence',
+      edge.id ? { edge_id:edge.id, limit, offset } : null)
+    const legacy = [...new Set([...(edge.entryIds ?? []), edge.source, edge.target])]
+      .map(id => dataMap.get(id)).filter(node => node?.type === 'entry' && node.evidence)
+    const items = edge.id ? data?.items ?? [] : legacy.slice(offset, offset + limit)
+    const total = data?.total ?? legacy.length
+    const next = edge.id ? data?.next_offset : offset + limit < total ? offset + limit : null
+    const latest = data?.edge ?? edge
+    const status = graphStates[latest.status]
+    return h('aside', { className:'rw-network-inspector', 'aria-label':'关系证据' },
+      h('h3', null, relationLabel(edge, dataMap)),
+      latest.title && h('p', null, latest.title),
+      status && h('p', { className:'rw-meta' }, status),
+      latest.disagreement_id && openDifference && btn('查看分歧记录',
+        () => openDifference({ screen:'difference', name:latest.disagreement_id, label:latest.title })),
+      btn('返回节点详情', clear),
+      pending && h('p', { className:'rw-meta', role:'status' }, '正在加载关系证据…'),
+      error && h('p', { className:'rw-meta', role:'alert' }, pageError(error)),
+      data?.unavailable && h('p', { className:'rw-meta' }, '此关系已更新，请返回图谱重新选择。'),
+      !pending && !error && !data?.unavailable && h('p', { className:'rw-meta' }, total
+        ? '共 ' + graphNumber.format(total) + ' 条证据' : '此关系没有附带原文摘录。'),
+      items.map((item, index) => {
+        const evidence = relationEvidence(item, dataMap)
+        const state = evidence.evidence_state ?? (edge.id ? 'unavailable' : 'current')
+        const canOpen = ['current', 'archived'].includes(state) && evidence.source_id && evidence.digest && evidence.evidence &&
+          Number.isInteger(evidence.evidence_start) && evidence.evidence_start >= 0
+        return h('article', { className:'rw-graph-evidence', key:offset + index },
+          h('h4', null, evidence.title || '来源'),
+          evidence.cited_title && h('p', { className:'rw-meta' }, '参考文献 · ' + evidence.cited_title),
+          evidenceDirections[evidence.direction] && h('p', { className:'rw-meta' }, evidenceDirections[evidence.direction]),
+          evidence.evidence_page != null && h('p', { className:'rw-meta' }, 'PDF 第 ' + evidence.evidence_page + ' 页' +
+            (evidence.evidence_page_verified === false ? '（待核）' : '')),
+          state === 'archived' && h('p', { className:'rw-meta' }, '证据来自历史版本'),
+          state === 'stale' && h('p', { className:'rw-meta' }, '来源已更新，尚未核对原文'),
+          state === 'unavailable' && h('p', { className:'rw-meta' }, '当前无法定位原文'),
+          evidence.evidence && h('blockquote', null, evidence.evidence),
+          evidence.evidence_truncated && h('p', { className:'rw-meta' }, '摘录已节选'),
+          canOpen && btn('查看这段原文', () => openEvidence(evidence)))
+      }),
+      (offset > 0 || next != null) && h('div', { className:'rw-network-tools' },
+        offset > 0 && btn('上一页证据', () => setOffset(Math.max(0, offset - limit)), { disabled:pending }),
+        next != null && btn('下一页证据', () => setOffset(next), { disabled:pending })))
+  }
+
+  function Inspector({ selected, dataMap, layout, fullLayout, pick, openNode, openEvidence, traceEvidence, expansion, hops, children }) {
     if (!selected) return h('aside', { className: 'rw-network-inspector', 'aria-label': '图谱详情' },
-      h('p', { className: 'rw-meta' }, '点击图中节点，或搜索节点名称来查看证据。'))
+      h('p', { className: 'rw-meta' }, '选中节点查看关联，点击连线查看原文证据。'), children)
     const local = graphDistances(layout.neighbors, selected.id, hops)
     const detailed = graphDistances(fullLayout.neighbors, selected.id, 2)
     const entries = new Set([...detailed].filter(([id]) => dataMap.get(id)?.type === 'entry').map(([id]) => id))
@@ -434,60 +691,171 @@ export function createGraphViews(React) {
     }
     entries.delete(selected.id)
     const adjacent = [...local].filter(([id]) => id !== selected.id)
+    const nodeRoute = graphNodeRoute(selected, dataMap)
     return h('aside', { className: 'rw-network-inspector', 'aria-label': '图谱详情', 'aria-live': 'polite' },
       tag(selected), h('h3', null, caption(selected, dataMap)),
-      h('div', { className: 'rw-network-tools' }, btn(selected.type === 'entry' ? '查看来源' : '打开详情', () => openNode(selected)),
-        traceEvidence && btn('查看关联证据', () => traceEvidence(selected))),
+      (nodeRoute || expansion || traceEvidence) && h('div', { className: 'rw-network-tools' },
+        nodeRoute && btn(selected.type === 'entry' ? '查看来源' : '打开详情', () => openNode(nodeRoute)),
+        expansion, traceEvidence && btn('查看关联证据', () => traceEvidence(selected))),
       graphStates[selected.effective_status || selected.review_status] && h('p', { className: 'rw-meta' }, graphStates[selected.effective_status || selected.review_status]),
       selected.pending_update && h('p', { className: 'rw-meta' }, '当前显示已发布版本。'),
       selected.entry_count != null && h('p', { className: 'rw-meta' }, graphNumber.format(selected.entry_count) + ' 条证据'),
       selected.evidence_page != null && h('p', { className: 'rw-meta' }, 'PDF 第 ' + selected.evidence_page + ' 页' + (selected.evidence_page_verified === false ? '（待核）' : '')),
       (selected.reason || selected.condition) && h('p', null, selected.reason || selected.condition),
       selected.evidence && h('blockquote', null, selected.evidence),
-      selected.type === 'entry' && Number.isInteger(selected.evidence_start) && btn('定位原文', () => openEvidence(selected)),
+      selected.type === 'entry' && selected.digest && Number.isInteger(selected.evidence_start) &&
+        btn('定位原文', () => openEvidence(relationEvidence(selected, dataMap))),
+      selected.paper_count != null && h('p', { className:'rw-meta' }, graphNumber.format(selected.paper_count) + ' 份关联来源'),
       adjacent.length > 0 && h('div', null, h('p', { className: 'rw-meta' }, '关联节点 ' + adjacent.length),
         h('div', { className: 'rw-network-near' }, adjacent.slice(0, 16).map(([id, distance]) =>
           btn(caption(dataMap.get(id), dataMap), () => pick(id), { key: id, className: 'rw-chip', title: distance + ' 跳' })))),
       entries.size > 0 && h('div', null, h('p', { className: 'rw-meta' }, '关联证据 ' + entries.size),
         h('div', { className: 'rw-network-near' }, [...entries].slice(0, 12).map(id =>
-          btn(caption(dataMap.get(id), dataMap), () => pick(id, true), { key: id, className: 'rw-chip' })))))
+          btn(caption(dataMap.get(id), dataMap), () => pick(id, true), { key: id, className: 'rw-chip' })))),
+      children)
   }
 
-  function Graph({ data, navigate, route, open }) {
+  function useGraphAppend(request) {
+    const controller = useRef(null)
+    const [pages, setPages] = useState(new Map())
+    const [status, setStatus] = useState(null)
+    useEffect(() => () => controller.current?.abort(), [request])
+    const load = (key, action, args) => {
+      if (!request || controller.current) return
+      const current = new AbortController()
+      controller.current = current
+      setStatus({ key, pending:true })
+      request(action, args, current.signal).then(data => {
+        if (!current.signal.aborted) {
+          setPages(old => new Map(old).set(key, graphSelection(old.get(key) ?? { nodes:[], edges:[] }, data)))
+          setStatus(null)
+        }
+      }, error => {
+        if (!current.signal.aborted) setStatus({ key, error })
+      }).finally(() => {
+        if (controller.current === current) controller.current = null
+      })
+    }
+    return { pages, status, load }
+  }
+
+  function useGrowingLayout(shown) {
+    const last = useRef()
+    const layout = useMemo(() => layoutGraph(shown.nodes, shown.edges, last.current), [shown])
+    useEffect(() => { last.current = layout.byId }, [layout])
+    return layout
+  }
+
+  function GraphTable({ nodes, byId, chosen, pick }) {
+    return h('div', { className:'rw-network-table' },
+      h('table', { 'aria-label':'图中的节点' },
+        h('thead', null, h('tr', null, ['节点', '类型', '关联来源'].map(value => h('th', { key:value, scope:'col' }, value)))),
+        h('tbody', null, nodes.map(node =>
+          h('tr', { key:node.id, 'aria-selected':node.id === chosen },
+            h('td', null, btn(caption(node, byId), () => pick(node.id))), h('td', null, tag(node)),
+            h('td', null, node.paper_count == null ? '—' : graphNumber.format(node.paper_count)))))))
+  }
+
+  function LocalNeighborhood({ anchor, hops, request, navigate, open }) {
+    const [chosen, choose] = useState(null)
+    const [selectedEdge, chooseEdge] = useState(null)
+    const [focus, focusOn] = useState(null)
+    const options = anchor.type === 'source' ? { node_id:'source:' + anchor.sourceId } :
+      { node_type:anchor.type, name:anchor.label }
+    const { data, error, pending } = useGraphRead(request, 'graph_neighbors', { ...options, depth:hops, limit:30 })
+    const { pages, status, load } = useGraphAppend(request)
+    const added = pages.get('local')
+    const shown = useMemo(() => added && data ? graphSelection(data, added) : data ?? { nodes:[], edges:[] }, [data, added])
+    const layout = useGrowingLayout(shown)
+    const byId = useMemo(() => new Map(shown.nodes.map(node => [node.id, node])), [shown])
+    const edge = layout.links.find(link => link.key === selectedEdge)?.edge
+    const openEvidence = item => openGraphEvidence(navigate, open, item)
+    const chooseNode = id => { choose(id); chooseEdge(null) }
+    const pick = id => { chooseNode(id); focusOn({ id }) }
+    const clear = () => { choose(null); chooseEdge(null) }
+    if (pending) return h('p', { className:'rw-meta', role:'status' }, '正在加载局部关系…')
+    if (error) return h('p', { className:'rw-meta', role:'alert' }, pageError(error))
+    if (!shown.edges.length) return h('p', { className:'rw-meta' }, '当前没有可显示的邻接关系。')
+    const next = (added ?? data).next_offset
+    return h(React.Fragment, null,
+      h('p', { className:'rw-meta' }, graphNumber.format(data.total_neighbors ?? shown.nodes.length - 1) + ' 个相邻节点' +
+        (next == null ? '' : ' · 已加载 ' + graphNumber.format(shown.nodes.length - 1) + ' 个')),
+      h('div', { className:'rw-network-main' },
+        h(GraphCanvas, { layout, chosen:chosen ?? data.root_id, choose:chooseNode, selectedEdge, chooseEdge, focus, clear, hops,
+          expand:id => { const route = graphNodeRoute(byId.get(id), byId); if (route) navigate(route) } }),
+        edge ? h(EdgeInspector, { key:selectedEdge, edge, dataMap:byId, request, openEvidence, openDifference:navigate,
+          clear:() => chooseEdge(null) }) :
+          h(Inspector, { selected:byId.get(chosen), dataMap:byId, layout, fullLayout:layout, pick, openNode:navigate, openEvidence, hops },
+            h(Relations, { key:chosen, layout, dataMap:byId, selectedNode:chosen, selectedEdge, chooseEdge }))),
+      status?.error && h('p', { className:'rw-meta', role:'alert' }, pageError(status.error)),
+      next != null && btn(status?.pending ? '正在加载…' : '加载更多邻居',
+        () => load('local', 'graph_neighbors', { ...options, depth:hops, limit:30, offset:next }), { disabled:status?.pending }))
+  }
+
+  function LocalGraph({ anchor, request, navigate, open }) {
+    const [hops, setHops] = useState(1)
+    return h('div', { className:'rw-graph-local-inner', 'aria-label':'局部关系图' },
+      h('div', { className:'rw-network-tools', role:'group', 'aria-label':'局部关系范围' },
+        btn('一跳', () => setHops(1), { 'aria-pressed':hops === 1, className:'rw-chip' }),
+        btn('两跳', () => setHops(2), { 'aria-pressed':hops === 2, className:'rw-chip' })),
+      h(LocalNeighborhood, { key:JSON.stringify([anchor.type, anchor.sourceId, anchor.label, hops]), anchor, hops, request, navigate, open }))
+  }
+
+  function Graph({ data, navigate, route, open, request }) {
     const [find, setFind] = useState(''), [filter, setFilter] = useState(route?.query ?? '')
     const [compact, setCompact] = useState(true), [chosen, choose] = useState(null)
     const [focus, focusOn] = useState(null), [hops, setHops] = useState(1)
+    const [selectedEdge, chooseEdge] = useState(null)
+    const [hidden, setHidden] = useState(new Set())
+    const [table, setTable] = useState(false)
+    const { pages, status, load } = useGraphAppend(request)
     const overview = data.overview === true
+    const hierarchy = data.hierarchical === true
+    const full = useMemo(() => [...pages.values()].reduce(graphSelection, data), [data, pages])
     const fullModel = useMemo(() => ({
-      neighbors: graphNeighbors(data.nodes, data.edges),
-      byId: new Map(data.nodes.map(node => [node.id, node])),
-    }), [data])
-    const shown = useMemo(() => !overview && compact ? compactGraph(data) : data, [data, compact, overview])
-    const layout = useMemo(() => layoutGraph(shown.nodes, shown.edges), [shown])
-    const count = data.nodes.filter(node => node.type === 'entry').length
+      neighbors: graphNeighbors(full.nodes, full.edges),
+      byId: new Map(full.nodes.map(node => [node.id, node])),
+    }), [full])
+    const projection = useMemo(() => !overview && compact ? graphSelection(compactGraph(data),
+      [...pages.values()].reduce(graphSelection, { nodes:[], edges:[] })) : full, [data, full, pages, compact, overview])
+    const types = [...new Set(projection.nodes.map(node => node.type))]
+    const shown = useMemo(() => {
+      if (!hidden.size) return projection
+      const nodes = projection.nodes.filter(node => !hidden.has(node.type))
+      const ids = new Set(nodes.map(node => node.id))
+      return { nodes, edges:projection.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)) }
+    }, [projection, hidden])
+    const layout = useGrowingLayout(shown)
+    const count = full.nodes.filter(node => node.type === 'entry').length
+    const chooseNode = id => { choose(id); chooseEdge(null) }
+    const active = layout.byId.get(chosen)?.node
+    const edge = layout.links.find(link => link.key === selectedEdge)?.edge
     const pick = (id, detailOnly = false) => {
+      const type = fullModel.byId.get(id)?.type
       if (detailOnly) setCompact(false)
-      choose(id)
+      if (hidden.has(type)) setHidden(new Set([...hidden].filter(value => value !== type)))
+      chooseNode(id)
       focusOn({ id })
     }
-    const openNode = node => {
-      if (node.type === 'disagreement') navigate({ screen: 'difference', name: node.disagreement_id, label: node.label })
-      else if (node.type === 'source' || node.type === 'entry') navigate({ screen: 'page', type: 'source', name: node.source_id,
-        label: node.type === 'source' ? node.label : fullModel.byId.get('source:' + node.source_id)?.label })
-      else navigate({ screen: 'page', type: node.type, name: node.label, label: node.label })
+    const openEvidence = item => openGraphEvidence(navigate, open, item)
+    const expand = id => {
+      const node = fullModel.byId.get(id)
+      const key = JSON.stringify([id, hops])
+      const page = pages.get(key)
+      if (!hierarchy || node?.expandable === false || (page && page.next_offset == null)) return
+      load(key, 'graph_neighbors', { node_id:id, depth:hops, limit:24, offset:page?.next_offset ?? 0 })
     }
-    const openEvidence = node => {
-      if (open) open({ ...node, title: fullModel.byId.get('source:' + node.source_id)?.label })
-      else navigate({ screen: 'passage', name: node.source_id, digest: node.digest, offset: Math.max(0, node.evidence_start - 80),
-        label: fullModel.byId.get('source:' + node.source_id)?.label, hitStart: node.evidence_start, hitText: node.evidence })
-    }
+    const activePage = pages.get(JSON.stringify([chosen, hops]))
+    const expansion = hierarchy && active && active.expandable !== false && (!activePage || activePage.next_offset != null) &&
+      btn(status?.pending ? '正在加载…' : activePage ? '加载更多邻居' : active.type === 'domain' ? '展开子社区' : '展开相邻关系',
+        () => expand(active.id), { disabled:status?.pending })
+    const hierarchyNext = (pages.get('hierarchy') ?? data).next_offset
     const locate = find.trim().toLocaleLowerCase()
-    const matches = locate ? data.nodes.filter(node => caption(node, fullModel.byId)?.toLocaleLowerCase().includes(locate)).slice(0, 8) : []
-    const searchNode = node => pick(node.id, !layout.byId.has(node.id))
-    const active = fullModel.byId.get(chosen)
+    const matches = locate ? full.nodes.filter(node => caption(node, fullModel.byId)?.toLocaleLowerCase().includes(locate)).slice(0, 8) : []
+    const searchNode = node => pick(node.id, !projection.nodes.some(item => item.id === node.id))
     const trace = filter.trim() || (active && (active.type === 'entry' ? fullModel.byId.get('source:' + active.source_id)?.label : active.label)) || ''
     const submit = (event, action) => { event.preventDefault(); action() }
-    const mode = value => { setCompact(value); if (value && !['source', 'problem', 'method'].includes(active?.type)) choose(null) }
+    const mode = value => { setCompact(value); if (value && !['source', 'problem', 'method'].includes(active?.type)) chooseNode(null) }
     const queryGraph = query => navigate({ screen: 'graph', query, mode: 'evidence' })
     return h('section', { className: 'rw-network', 'aria-label': '探索图谱' },
       h('div', { className: 'rw-network-tools' },
@@ -504,24 +872,37 @@ export function createGraphViews(React) {
             btn('完整证据图', () => mode(false), { 'aria-pressed': !compact, className: 'rw-chip' })),
         btn('一跳', () => setHops(1), { 'aria-pressed': hops === 1, className: 'rw-chip' }),
         btn('两跳', () => setHops(2), { 'aria-pressed': hops === 2, className: 'rw-chip' }),
+        btn(table ? '画布视图' : '表格视图', () => setTable(!table), { className:'rw-chip' }),
         h('form', { onSubmit: event => submit(event, () => { if (matches.length) searchNode(matches[0]) }) },
           h('input', { value: find, onChange: event => setFind(event.target.value), 'aria-label': '搜索图中节点', placeholder: '图内找节点' }),
           h('button', { className: 'rw-btn', type: 'submit', disabled: !matches.length }, '定位'))),
       locate && h('div', { className: 'rw-network-results', 'aria-label': '图内节点搜索结果' }, matches.length
         ? matches.map(node => btn(caption(node, fullModel.byId), () => searchNode(node), { key: node.id, className: 'rw-chip' }))
         : h('p', { className: 'rw-meta' }, '当前图中没有匹配节点。可用「搜索全库关系」扩大查找。')),
-      shown.nodes.length ? h(React.Fragment, null,
+      h('div', { className:'rw-network-tools rw-network-legend', role:'group', 'aria-label':'按节点类型筛选' },
+        types.map(type => btn(tag({ type }), () => setHidden(old => {
+          const next = new Set(old)
+          if (next.has(type)) next.delete(type)
+          else next.add(type)
+          return next
+        }), { key:type, 'aria-pressed':!hidden.has(type), className:'rw-chip' }))),
+      shown.nodes.length ?
         h('div', { className: 'rw-network-main' },
-          h(GraphCanvas, { layout, chosen, choose, focus, clear: () => choose(null), hops }),
-          h(Inspector, { selected: active, dataMap: fullModel.byId, layout, fullLayout: fullModel, pick, openNode, openEvidence, hops,
-            traceEvidence: overview ? node => queryGraph(node.label) : null })),
-        h('div', { className: 'rw-network-legend', 'aria-label': '图例' },
-          [...new Set(shown.nodes.map(node => node.type))].map(type => h('span', { key: type }, tag({ type }))),
-          h('span', null, graphNumber.format(shown.nodes.length) + ' 个节点 · ' + (overview
-            ? '覆盖 ' + graphNumber.format(data.source_count ?? shown.nodes.filter(node => node.type === 'source').length) + ' 份来源' +
-              (data.truncated ? ' · 已聚合主要主题，可搜索查看更多关系' : '')
-            : graphNumber.format(count) + ' 条证据' + (data.truncated ? ' · 当前结果为节选，可筛选全库关系' : '')))))
-        : h('p', { className: 'rw-meta' }, '没有匹配的关系。试试其他问题、方法或论文标题。'))
+          table ? h(GraphTable, { nodes:shown.nodes, byId:fullModel.byId, chosen, pick }) :
+            h(GraphCanvas, { layout, chosen, choose:chooseNode, selectedEdge, chooseEdge, expand:hierarchy ? expand : null,
+              focus, clear:() => chooseNode(null), hops }),
+          edge ? h(EdgeInspector, { key:selectedEdge, edge, dataMap:fullModel.byId, request, openEvidence, openDifference:navigate,
+            clear:() => chooseEdge(null) }) :
+            h(Inspector, { selected:active, dataMap:fullModel.byId, layout, fullLayout:fullModel, pick, openNode:navigate, openEvidence,
+              expansion, hops, traceEvidence:overview && active && !['community', 'domain'].includes(active.type) ? node => queryGraph(node.label) : null },
+              h(Relations, { key:active?.id, layout, dataMap:fullModel.byId, selectedNode:active?.id, selectedEdge, chooseEdge })))
+        : h('p', { className:'rw-meta' }, hidden.size ? '打开图例中的节点类型即可恢复显示。' : '没有匹配的关系。'),
+      overview && hierarchyNext != null && btn(status?.pending ? '正在加载…' : '加载更多社区',
+        () => load('hierarchy', 'graph_hierarchy', { limit:60, offset:hierarchyNext }), { disabled:status?.pending }),
+      status?.error && h('p', { className:'rw-meta', role:'alert' }, pageError(status.error)),
+      h('p', { className:'rw-meta' }, graphNumber.format(shown.nodes.length) + ' 个可见节点 · ' + (overview
+        ? '库内 ' + graphNumber.format(data.total_sources ?? data.source_count ?? 0) + ' 份来源 · 可逐层展开'
+        : graphNumber.format(count) + ' 条证据' + (data.truncated ? ' · 当前结果为节选' : ''))))
   }
 
   const linkNames = {
@@ -560,5 +941,5 @@ export function createGraphViews(React) {
         h('div', { className: 'rw-network-tools' }, btn('查看原文', () => open(entry)))))
   }
 
-  return { Graph, Paths }
+  return { Graph, Paths, LocalGraph }
 }

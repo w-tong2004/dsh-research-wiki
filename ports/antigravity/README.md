@@ -2,11 +2,11 @@
 
 在 Antigravity 桌面版左侧 **Plugins → 研究经验库** 点开全页，可以浏览资料、搜索原文、查看证据与关系图。切回聊天后，左侧入口会保留。
 
-## 安装 0.8.0
+## 安装 0.9.0
 
 准备 Node.js 22+、Python 3.10+ 和支持 MCP Apps 的 Antigravity 桌面版。左侧入口已在 Windows 上的 Antigravity 2.36.0 实测。已有符合要求的 DSH 配套 Python 时，插件会优先复用。[Antigravity MCP Apps 文档](https://antigravity.google/docs/mcp-apps/)
 
-1. 下载并解压 ZIP，得到 `research-wiki` 文件夹。里面应能直接看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。[下载 Antigravity 0.8.0](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.8.0/research-wiki-antigravity-0.8.0.zip)
+1. 下载并解压 ZIP，得到 `research-wiki` 文件夹。里面应能直接看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。[下载 Antigravity 0.9.0](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.9.0/research-wiki-antigravity-0.9.0.zip)
 2. 退出 Antigravity。在 Windows 文件资源管理器的地址栏输入 `%USERPROFILE%\.gemini\config\plugins`，把整个 `research-wiki` 文件夹复制进去。首次安装可创建缺少的目录。升级时覆盖同名插件文件。如果曾修改 `mcp_config.json`，先记录自定义设置，覆盖后重新填入。
 3. 核对最终路径是 `%USERPROFILE%\.gemini\config\plugins\research-wiki\plugin.json`。用平时的快捷方式重新打开 Antigravity。
 
@@ -14,7 +14,7 @@
 
 ### 用 CLI 安装或升级
 
-已安装 Antigravity CLI 时，也可先退出桌面版，在解压后包含 `research-wiki` 的上一级目录运行以下命令。列表应显示 `research-wiki` 为启用状态，版本为 `0.8.0`。随后重新打开桌面版。
+已安装 Antigravity CLI 时，也可先退出桌面版，在解压后包含 `research-wiki` 的上一级目录运行以下命令。列表应显示 `research-wiki` 为启用状态，版本为 `0.9.0`。随后重新打开桌面版。
 
 ```powershell
 agy plugin validate ./research-wiki --strict
@@ -30,6 +30,10 @@ agy plugin list --json
 3. 在顶部搜索框填入论文标题或原文中的一个短语，检查能否再次搜到同一篇。
 
 在桌面版对话中说 **打开研究经验库**，也可以在对话旁浏览。需要添加、修改或删除来源时，在可写对话中说明具体内容和来源编号。移除库内来源后，磁盘上的原始导入文件仍可在原位置找到。
+
+## 从关系图回到原文
+
+在 **Plugins → 研究经验库 → 关系图** 展开社区或双击节点，可加载更多邻居。论文、问题和方法详情可打开 1–2 跳局部图。点击连线查看该关系的证据，再从摘录跳到原文。
 
 ## 在任务页查看和续跑
 
@@ -47,6 +51,6 @@ agy plugin list --json
 
 ## 共用已有资料库
 
-同一 Windows 账户下，Antigravity、DeepSeek Harness（DSH）与 Codex 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。自定义库使用相同的数据库绝对路径。另一个客户端写入后，在当前资料页点 **刷新** 就能看到改动。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/docs/shared-library.md)
+同一 Windows 账户下，Antigravity、DeepSeek Harness（DSH）与 Codex 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。自定义库使用相同的数据库绝对路径。另一个客户端写入后，在当前资料页点 **刷新** 就能看到改动。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.9.0/docs/shared-library.md)
 
 需要手动选择 Python 时，设置 `DSH_RESEARCH_WIKI_PYTHON`。希望从指定目录导入 PDF、Markdown 或 TXT 时，在 MCP 服务的 `env` 中用 `RESEARCH_WIKI_IMPORT_ROOTS_JSON` 配置允许的绝对目录数组。用 `wiki_query.import_scopes` 查看目录序号，再通过 `wiki_ingest.import_file` 指定序号与相对路径。更改环境变量后，重新启动插件服务。

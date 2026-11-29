@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 
-const uri = 'ui://research-wiki/library-v3.html'
+const uri = 'ui://research-wiki/library-v4.html'
 const mimeType = 'text/html;profile=mcp-app'
 const title = '研究经验库'
 const description = 'Open the interactive local research library to browse sources, read original passages, search, or explore the evidence graph.'

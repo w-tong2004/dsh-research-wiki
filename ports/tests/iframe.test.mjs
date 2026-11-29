@@ -54,6 +54,28 @@ async function clickThrough() {
     await includes('已发布笔记')
     await click('已发布笔记')
     await includes('发布摘要')
+    const localGraph = await wait(() => document.querySelector('.rw-graph-local > summary'), 'local graph on source detail')
+    localGraph.click()
+    await wait(() => document.querySelector('[data-graph-edge="relation-11"]'), 'one-hop relation')
+    expect(!document.querySelector('[data-graph-edge="relation-12"]'), 'two-hop relation shown at one hop')
+    await click('两跳')
+    await wait(() => document.querySelector('[data-graph-edge="relation-12"]'), 'two-hop relation')
+    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'local graph caused horizontal overflow')
+    document.querySelector('[data-graph-edge="relation-12"]').click()
+    const inspector = () => document.querySelector('[aria-label="关系证据"]')
+    await wait(() => inspector()?.innerText.includes('待重新核对的引文'), 'stale quote in inspector')
+    expect(![...inspector().querySelectorAll('button')].some(button => !button.disabled && button.innerText.includes('查看这段原文')),
+      'stale quote opened an unverified text position')
+    await click('返回节点详情')
+    document.querySelector('[data-graph-edge="relation-11"]').click()
+    await wait(() => inspector()?.innerText.includes('旧版原文'), 'archived quotation in inspector')
+    await click('查看这段原文')
+    await wait(() => document.querySelector('mark')?.textContent === '旧版原文', 'highlighted archived graph quotation')
+    await click('关联证据')
+    const readerGraph = await wait(() => document.querySelector('.rw-reader-evidence .rw-graph-local > summary'), 'local graph in reader sidebar')
+    readerGraph.click()
+    await wait(() => document.querySelector('.rw-reader-evidence [data-graph-edge="relation-11"]'), 'relation in reader sidebar')
+    await click('‹ 返回')
     await click('阅读已发布原文')
     await includes('旧版原文')
     await click('阅读最新原文')
@@ -78,7 +100,13 @@ async function clickThrough() {
     discoveryInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     await includes('当前未找到匹配论文')
     await click('关系图')
-    await includes('没有匹配的关系')
+    const graphFinder = await wait(() => document.querySelector('input[aria-label="搜索图中节点"]'), 'global graph search')
+    expect(!document.querySelector('[data-graph-edge="relation-domain"]'), 'community was loaded before expansion')
+    type(graphFinder, '合成研究领域')
+    await click('合成研究领域')
+    await click('展开子社区')
+    await wait(() => document.querySelector('[data-graph-edge="relation-domain"]'), 'expanded subcommunity relation')
+    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'global graph caused horizontal overflow')
     await click('研究课题')
     await includes('浏览器测试课题')
     await click('浏览器测试课题')
@@ -126,7 +154,7 @@ function hostScript() {
     methods.push(msg.method)
     const reply = result => source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, '*')
     if (msg.method === 'ui/initialize') {
-      if (msg.params.appInfo.version !== '0.8.0') return finish('unexpected app version')
+      if (msg.params.appInfo.version !== '0.9.0') return finish('unexpected app version')
       return reply({
       protocolVersion: '2026-01-26', hostInfo: { name: 'test-host', version: '1' },
       hostCapabilities: { serverTools: {}, message: { text: {} } },
@@ -164,6 +192,15 @@ function fixture() {
     { source_id: 'ready', title: '已发布笔记', kind: 'note', status: 'pending', digest: '3'.repeat(64), published_digest: '1'.repeat(64), pending_update: true, entry_count: 0 },
   ]
   const full = '第一段原文' + '换行正文。\n'.repeat(1600) + '关键词' + '最后一段原文'
+  const sourceNode = { id: 'source:ready', type: 'source', label: sources[1].title, source_id: 'ready', digest: sources[1].published_digest, paper_count: 1 }
+  const methodNode = { id: 'method:fixture', type: 'method', label: '合成方法', paper_count: 1 }
+  const problemNode = { id: 'problem:fixture', type: 'problem', label: '合成问题', paper_count: 1 }
+  const domainNode = { id: 'domain:fixture', type: 'domain', layer: 'domain', label_type: 'problem', label: '合成研究领域', paper_count: 1, expandable: true }
+  const communityNode = { id: 'community:fixture', type: 'community', layer: 'community', label_type: 'problem', label: '合成子社区', paper_count: 1,
+    hierarchy_parent_ids: [domainNode.id], expandable: true }
+  const directRelation = { id: 'relation-11', source: sourceNode.id, target: methodNode.id, type: 'uses', directed: true, support_count: 1 }
+  const secondRelation = { id: 'relation-12', source: methodNode.id, target: problemNode.id, type: 'related', directed: false, support_count: 1 }
+  const domainRelation = { id: 'relation-domain', source: communityNode.id, target: domainNode.id, type: 'subtopic_of', directed: true, support_count: 1 }
   let firstDifferences = true
   let scanRemaining = 3
   return ({ action, args }) => {
@@ -187,6 +224,31 @@ function fixture() {
       case 'hybrid_search': return { channels: ['keyword'], hits: [] }
       case 'discover': return { papers: [] }
       case 'graph': return { nodes: [], edges: [] }
+      case 'graph_hierarchy': return { overview: true, hierarchical: true, nodes: [domainNode], edges: [],
+        source_count: 1, total_sources: 1, visible_source_count: 0, total_nodes: 1, next_offset: null, truncated: false }
+      case 'graph_neighbors': {
+        if (args.node_id === domainNode.id) {
+          assert.equal(args.depth, 1)
+          return { root_id: domainNode.id, depth: 1, nodes: [domainNode, communityNode], edges: [domainRelation],
+            total_neighbors: 1, next_offset: null, truncated: false }
+        }
+        assert.equal(args.node_id ?? args.name, args.node_id ? sourceNode.id : sourceNode.source_id)
+        assert.ok([1, 2].includes(args.depth))
+        const nodes = [sourceNode, methodNode]
+        const edges = [directRelation]
+        if (args.depth === 2) { nodes.push(problemNode); edges.push(secondRelation) }
+        return { root_id: sourceNode.id, nodes, edges, total_neighbors: nodes.length - 1, next_offset: null, truncated: false }
+      }
+      case 'graph_edge_evidence':
+        if (args.edge_id === secondRelation.id) return { edge: secondRelation, total: 1, next_offset: null, items: [{
+          source_id: sourceNode.source_id, digest: sourceNode.digest, title: sourceNode.label, evidence: '待重新核对的引文',
+          evidence_start: 0, evidence_end: 7, evidence_state: 'stale', issue: 'entry_changed',
+        }] }
+        assert.equal(args.edge_id, directRelation.id)
+        return { edge: directRelation, total: 1, next_offset: null, items: [{
+          source_id: sourceNode.source_id, digest: sourceNode.digest, title: sourceNode.label, evidence: '旧版原文',
+          evidence_start: 0, evidence_end: 4, evidence_state: 'archived',
+        }] }
       case 'ccfa_project': return { items: [{ project_id: 'p', title: '浏览器测试课题', public_terms: [] }] }
       case 'ccfa_claim': case 'experience_list': case 'ccfa_exemplar': return { items: [] }
       case 'list_disagreements':

@@ -74,6 +74,13 @@ const actions = {
     sections: op('Read the document outline and bibliography.', revision, ['source_id']),
     page: op('Open an evidence-backed page.', { page_type: choice('source','problem','method','gap','claim'), name: id, ...rows, include_entries: bool }, ['page_type','name']),
     graph: op('Return evidence graph nodes and edges. Set overview=true for a compact index of published sources and their evidence links.', { query, limit, overview: bool }),
+    graph_hierarchy: op('Browse domains, communities and ungrouped graph nodes.', rows),
+    graph_neighbors: op('Expand the one- or two-hop neighborhood of a stable node or wiki page.', {
+      node_id: text(4096), node_type: choice('source','problem','method','gap','claim'), name: id, depth: integer(1, 2), ...rows,
+    }),
+    graph_edge_evidence: op('Read exact, revision-pinned evidence supporting a graph relation.', {
+      edge_id: text(69), limit: integer(1, 30), offset,
+    }, ['edge_id']),
     paths: op('Find paths from a research question to its evidence.', { query, limit }, ['query']),
     communities: op('List communities or members of a community.', { label_type, community: id, ...rows }),
     compare: op('Compare findings and conditions for a research problem.', { problem: query, method: query, limit, papers_only: bool }, ['problem']),

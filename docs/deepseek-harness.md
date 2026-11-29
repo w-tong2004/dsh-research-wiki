@@ -4,7 +4,7 @@
 
 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。DSH 优先使用随应用安装的 Python，也可通过插件的 `python` 设置或 `DSH_RESEARCH_WIKI_PYTHON` 指定解释器。
 
-1. 下载 [DSH 0.8.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.8.0/dsh-research-wiki-0.8.0.tgz)。
+1. 下载 [DSH 0.9.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.9.0/dsh-research-wiki-0.9.0.tgz)。
 2. 在桌面版点 **插件 → 添加插件**，选中下载的 `.tgz` 并启用。点左侧的 **研究经验库**。
 3. 在可写对话里说“把当前工作区的 `notes.md` 导入研究经验库，只登记，先别提炼”。到 **研究经验库 → 资料** 打开这份笔记，或从顶部搜一句原文。
 
@@ -43,6 +43,12 @@ $wikiPython = Join-Path $env:USERPROFILE '.dsh/dsh-runtimes/dsh-primary-runtime/
 论文发布后默认检索其他论文的已复核条目。每篇最多选 12 对候选给模型比较，保存双方原句、方向和可比条件。自动发现的相反方向先记为候选，再核对任务、指标、基线和预算。可以在 **研究分歧 → 打开论文分歧扫描任务** 扫描已有论文，也可在问题页点「用模型分析分歧」。要跳过某次导入的自动核对，可传入 `analyze_on_publish: false`。
 
 提炼、复核和分歧分析默认使用对应会话的模型。可在插件配置中为提炼和复核指定 `extractionModel` 和 `auditModel`，值为含 `provider` 与 `model` 的对象。复核未单独指定时沿用提炼路由。
+
+## 从关系图回到原文
+
+从左侧 **研究经验库 → 关系图** 进入全局图。展开社区或双击节点，可以按需加载邻近的研究问题、方法和论文。论文、研究问题和方法的详情提供局部图，可在 1 跳和 2 跳之间切换。
+
+点击带证据的连线，证据面板会显示这条关系的依据。点摘录的原文入口可查看对应版本。引用、共引、概念归属和对照记录有分别标注的关系类型。
 
 ## 工具与进阶工作流
 

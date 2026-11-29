@@ -8,7 +8,8 @@ import { createWorkerRuntime, defaultPython } from './core/runtime-worker.mjs'
 
 const uiActions = new Set([
   'status', 'read', 'progress', 'sections', 'page', 'search', 'hybrid_search', 'discover',
-  'graph', 'paths', 'communities', 'compare', 'list_disagreements', 'read_disagreement',
+  'graph', 'graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence', 'paths', 'communities',
+  'compare', 'list_disagreements', 'read_disagreement',
   'experience_list', 'experience_resolve', 'ccfa_project', 'ccfa_claim', 'ccfa_exemplar', 'index_status', 'job_status',
 ])
 

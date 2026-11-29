@@ -345,6 +345,14 @@ def dispatch(request):
         if args.get("output_path"):
             result["output_path"] = export_graph(result, args["output_path"])
         return result
+    if action in {"graph_hierarchy", "graph_neighbors", "graph_edge_evidence"}:
+        from store import graph_ui
+        operations = {
+            "graph_hierarchy": graph_ui.hierarchy,
+            "graph_neighbors": graph_ui.neighbors,
+            "graph_edge_evidence": graph_ui.edge_evidence,
+        }
+        return operations[action](db, **args)
     if action == "read":
         data = library.read_source(db, **args)
         if data is None:
