@@ -341,7 +341,7 @@ def dispatch(request):
     if action == "remove":
         return {"removed": library.remove(db, args["source_id"], expected_digest=args.get("expected_digest"))}
     if action == "graph":
-        result = library.graph(db, args.get("query", ""), args.get("limit", 100))
+        result = library.graph(db, args.get("query", ""), args.get("limit", 100), overview=args.get("overview", False))
         if args.get("output_path"):
             result["output_path"] = export_graph(result, args["output_path"])
         return result

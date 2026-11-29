@@ -1,4 +1,24 @@
-import { App } from '@modelcontextprotocol/ext-apps'
+import { createMcpView } from './mcp-view.mjs'
+
+const color = /^--color-(?:background|text|border|ring|icon|fill|stroke|shadow)-[a-z0-9-]+$/
+const typography = /^--(?:font-(?:sans|mono|weight-[a-z-]+)|font-size-[a-z-]+|border-radius-[a-z-]+)$/
+function applyHostStyleVariables(variables) {
+  if (!variables || typeof variables !== 'object') return
+  const root = document.documentElement
+  for (const [name, value] of Object.entries(variables)) {
+    if (!color.test(name) && !typography.test(name)) continue
+    if (value == null) root.style.removeProperty(name)
+    else if (typeof value === 'string' && value.length <= 400 && !/url\s*\(|@/i.test(value)) {
+      root.style.setProperty(name, value)
+    }
+  }
+}
+
+function applyDocumentTheme(theme) {
+  if (theme !== 'dark' && theme !== 'light') return
+  document.documentElement.style.colorScheme = theme
+  document.documentElement.dataset.theme = theme
+}
 
 function requireValue(value) {
   if (value == null) throw new Error('这条记录已经移除，请返回列表并刷新。')
@@ -9,7 +29,7 @@ export function createReader() {
   const loopback = location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
   const key = loopback && new URLSearchParams(location.hash.slice(1)).get('key')
   if (key || window.parent === window) {
-    return async function read(action, input, signal) {
+    return { async read(action, input, signal) {
       if (!key) throw new Error('请在 Codex 对话中重新打开研究经验库，使用新生成的本机链接。')
       const args = action === 'page' ? { ...input, include_entries: true } : input
       const response = await fetch('/api/read', {
@@ -20,29 +40,21 @@ export function createReader() {
       const result = await response.json()
       if (!response.ok || !result.ok) throw new Error(result.error?.message || result.error || '暂时无法读取本机经验库。')
       return requireValue(result.value)
-    }
+    } }
   }
 
   document.documentElement.dataset.embedded = 'true'
-  const app = new App({ name: 'research-wiki', version: __WIKI_VERSION__ }, { availableDisplayModes: ['inline', 'fullscreen'] })
   function applyContext(context) {
-    if (context?.theme) document.documentElement.style.colorScheme = context.theme
-    if (context?.displayMode) document.documentElement.dataset.mode = context.displayMode
+    applyDocumentTheme(context.theme)
+    applyHostStyleVariables(context.styles?.variables)
+    if (['inline', 'fullscreen', 'pip'].includes(context.displayMode)) document.documentElement.dataset.mode = context.displayMode
   }
-  app.addEventListener('hostcontextchanged', applyContext)
-  let connection
-  return async function read(action, input, signal) {
-    connection ??= app.connect(undefined, { timeout: 12000 })
-      .then(() => applyContext(app.getHostContext())).catch(error => {
-        connection = undefined
-        throw new Error('无法连接到内嵌浏览器。请打开对话中提供的本机链接。' + ' ' + error.message)
-      })
-    await connection
-    signal?.throwIfAborted()
+  const app = createMcpView(__WIKI_VERSION__, applyContext)
+  return { collaboration: app.collaboration, async read(action, input, signal) {
     const args = action === 'page' ? { ...input, include_entries: true } : input
-    const result = await app.callServerTool({ name: 'wiki_query', arguments: { action, args } }, { signal, timeout: 120000 })
+    const result = await app.read(action, args, signal)
     const text = result.content?.find(item => item.type === 'text')?.text
     if (result.isError) throw new Error(text || '经验库读取失败。')
     return requireValue(result.structuredContent ?? (text ? JSON.parse(text) : null))
-  }
+  } }
 }

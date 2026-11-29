@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compactGraph } from '../client/graph.mjs'
+import { compactGraph, layoutGraph } from '../client/graph.mjs'
 
 test('overview edges count the distinct evidence entries shared by both endpoints', () => {
   const nodes = Object.entries({
@@ -19,4 +19,20 @@ test('overview edges count the distinct evidence entries shared by both endpoint
   assert.deepEqual(support('s', 'p'), ['one', 'two'])
   assert.deepEqual(support('s', 'other'), ['three'])
   assert.equal(support('p', 'other'), undefined)
+})
+
+test('graph layout keeps isolated sources available and excludes dangling associations', () => {
+  const nodes = [{id:'p', type:'problem'}, {id:'s', type:'source'}, {id:'island', type:'source'}]
+  const edges = [{source:'p', target:'s'}, {source:'missing', target:'s'}, {source:'s', target:'s'}]
+  const layout = layoutGraph(nodes, edges)
+  assert.equal(layout.links.length, 1)
+  assert.equal(layout.byId.size, 3)
+  assert.equal(layout.neighbors.get('island').size, 0)
+  assert.deepEqual([...layout.neighbors.get('s')], ['p'])
+  const {left, top, width, height} = layout.bounds
+  for (const point of layout.points) {
+    assert.ok(point.x >= left && point.x <= left + width)
+    assert.ok(point.y >= top && point.y <= top + height)
+  }
+  assert.deepEqual(layoutGraph(nodes, edges).points, layout.points)
 })

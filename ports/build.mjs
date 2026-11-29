@@ -10,7 +10,7 @@ const core = dirname(here)
 const output = resolve(process.argv[2] || join(core, 'dist', 'local-ports'))
 const hosts = ['codex', 'antigravity']
 const storeModules = `auto_disagreements batch cancellation ccfa_audit ccfa_builtin embedding evidence experience extraction
-files graph_search grounding hybrid_index hybrid_search keyword_index knowledge library ontology pdf_ast revisions
+files graph_overview graph_search grounding hybrid_index hybrid_search keyword_index knowledge library ontology pdf_ast revisions
 semantic trajectory vector_search wiki_compiler`.split(/\s+/)
 async function buildServer(host) {
   return build({
@@ -61,7 +61,7 @@ for (const host of hosts) {
   else instructions += '\n用户想浏览资料列表、搜索原文或查看关系图时，调用无参数的 `wiki_browse`。也可以从 Antigravity 桌面版左侧 Plugins 中的「研究经验库」直接打开全页。\n'
   await writeFile(join(plugin,'skills','research-wiki','SKILL.md'),instructions)
   const licenses = []
-  const dependencies = ['@modelcontextprotocol/server','@modelcontextprotocol/core','zod','react','react-dom','scheduler','@modelcontextprotocol/ext-apps','@modelcontextprotocol/client','pkce-challenge']
+  const dependencies = ['@modelcontextprotocol/server','@modelcontextprotocol/core','zod','react','react-dom','scheduler']
   for (const name of dependencies) {
     const pkg = join(here,'node_modules',name)
     const {version} = JSON.parse(await readFile(join(pkg,'package.json'),'utf8'))

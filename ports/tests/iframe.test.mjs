@@ -37,6 +37,11 @@ async function clickThrough() {
     await includes('示例草稿')
     expect(!document.documentElement.scrollWidth || document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow')
     expect(document.documentElement.style.colorScheme === 'dark', 'host theme ignored')
+    expect(document.documentElement.style.getPropertyValue('--color-text-primary') === '#ddeeff', 'host token ignored')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+    const palette = await wait(() => document.querySelector('[role="dialog"][aria-label="统一检索"]'), 'search palette')
+    palette.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await wait(() => !document.querySelector('[role="dialog"][aria-label="统一检索"]'), 'search palette closed')
     await click('示例草稿')
     await includes('第一段原文')
     await click('下一段')
@@ -95,6 +100,8 @@ async function clickThrough() {
     const scanPrompt = [...document.querySelectorAll('summary')].find(summary => summary.innerText === '继续扫描的对话指令')
     scanPrompt.click()
     await includes('逐篇保存扫描进度')
+    await click('发送到对话执行')
+    await wait(() => document.documentElement.style.colorScheme === 'light', 'live host theme update')
     await click('刷新')
     await includes('已扫描 2 / 3 篇已发布论文。')
     await click('查看分歧记录')
@@ -107,8 +114,10 @@ async function clickThrough() {
 function hostScript() {
   const iframe = document.querySelector('iframe')
   const methods = []
+  let inFlight = 0
+  let peak = 0
   async function finish(result) {
-    await fetch('/result', { method: 'POST', body: JSON.stringify({ result, methods }) })
+    await fetch('/result', { method: 'POST', body: JSON.stringify({ result, methods, peak }) })
   }
   addEventListener('message', async ({ data: msg, source }) => {
     if (source !== iframe.contentWindow) return
@@ -116,15 +125,34 @@ function hostScript() {
     if (!msg.method) return
     methods.push(msg.method)
     const reply = result => source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, '*')
-    if (msg.method === 'ui/initialize') return reply({
+    if (msg.method === 'ui/initialize') {
+      if (msg.params.appInfo.version !== '0.8.0') return finish('unexpected app version')
+      return reply({
       protocolVersion: '2026-01-26', hostInfo: { name: 'test-host', version: '1' },
-      hostCapabilities: { serverTools: {} }, hostContext: { theme: 'dark', displayMode: 'inline' },
-    })
+      hostCapabilities: { serverTools: {}, message: { text: {} } },
+      hostContext: { theme: 'dark', displayMode: 'inline', styles: { variables: { '--color-text-primary': '#ddeeff' } } },
+      })
+    }
+    if (msg.method === 'ui/message') {
+      const submitted = msg.params?.content?.[0]
+      if (msg.params?.role !== 'user' || submitted?.type !== 'text' || !submitted.text.includes('研究经验库')) {
+        return finish('invalid user message')
+      }
+      source.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed',
+        params: { theme: 'light', styles: { variables: { '--color-text-primary': null } } } }, '*')
+      return reply({})
+    }
     if (msg.method === 'tools/call') {
       if (!methods.includes('ui/notifications/initialized')) return finish('tool before initialization')
       if (msg.params.name !== 'wiki_query') return finish('unexpected non-reading tool')
-      const response = await fetch('/tool', { method: 'POST', body: JSON.stringify(msg.params.arguments) })
-      return reply(await response.json())
+      inFlight++
+      peak = Math.max(peak, inFlight)
+      try {
+        const response = await fetch('/tool', { method: 'POST', body: JSON.stringify(msg.params.arguments) })
+        return reply(await response.json())
+      } finally {
+        inFlight--
+      }
     }
   })
   iframe.src = '/view'
@@ -135,7 +163,7 @@ function fixture() {
     { source_id: 'draft', title: '示例草稿', kind: 'paper', status: 'pending', digest: '2'.repeat(64), entry_count: 0 },
     { source_id: 'ready', title: '已发布笔记', kind: 'note', status: 'pending', digest: '3'.repeat(64), published_digest: '1'.repeat(64), pending_update: true, entry_count: 0 },
   ]
-  const full = '第一段原文' + '文'.repeat(1900) + '关键词' + '最后一段原文'
+  const full = '第一段原文' + '换行正文。\n'.repeat(1600) + '关键词' + '最后一段原文'
   let firstDifferences = true
   let scanRemaining = 3
   return ({ action, args }) => {
@@ -208,9 +236,10 @@ test('interactive wiki reads versioned originals through the MCP Apps iframe pro
   })
   const timeout = setTimeout(() => finished.reject(new Error('No browser result')), 40000)
   t.after(() => clearTimeout(timeout))
-  const { result, methods } = await finished.promise
+  const { result, methods, peak } = await finished.promise
   assert.equal(result, 'passed')
-  for (const expected of ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'tools/call']) {
+  assert.ok(peak <= 3, `host had ${peak} simultaneous reads`)
+  for (const expected of ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'tools/call', 'ui/message']) {
     assert.ok(methods.includes(expected), expected)
   }
 })

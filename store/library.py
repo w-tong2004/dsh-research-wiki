@@ -632,24 +632,54 @@ def get_source_metadata(db: str, source_id: str) -> dict | None:
         return _metadata(conn, source_id) if conn else None
 
 
-def status(db: str, limit: int = 50, offset: int = 0) -> dict:
+def status(db: str, limit: int = 50, offset: int = 0, kind: str | None = None,
+           state: str | None = None, sort: str = "recent") -> dict:
     limit = _integer(limit, "limit", 1, 1000)
     offset = _integer(offset, "offset", 0, 2**63 - 1)
+    if kind is not None and kind not in ("paper", "note", "chat", "trajectory", "exemplar"):
+        raise ValueError("Unknown library source kind")
+    if state is not None and state not in ("ready", "pending", "pending_update", "needs_review"):
+        raise ValueError("Unknown library source state")
+    order = {
+        "recent": "s.updated_at DESC, s.source_id",
+        "title": "s.title COLLATE NOCASE, s.source_id",
+        "evidence": "entry_count DESC, s.updated_at DESC, s.source_id",
+    }.get(sort)
+    if order is None:
+        raise ValueError("Unknown library sort order")
     counts = {"pending": 0, "ready": 0}
+    filtered = kind is not None or state is not None
     with _connection(db) as conn:
         if not conn:
-            return {"sources": [], "counts": counts, "next_offset": None}
+            return {"sources": [], "counts": counts, "next_offset": None, **({"matching_count": 0} if filtered else {})}
         counts.update(dict(conn.execute("SELECT status, count(*) FROM sources GROUP BY status")))
+        conditions = []
+        parameters = []
+        if kind is not None:
+            conditions.append("s.kind = ?")
+            parameters.append(kind)
+        if state == "pending_update":
+            conditions.append("p.pending_update = 1")
+        elif state == "needs_review":
+            review_column = any(r["name"] == "review_status" for r in conn.execute("PRAGMA table_info(entries)"))
+            needs_review = "AND e.review_status IN ('unreviewed','insufficient','contradicted')" if review_column else ""
+            conditions.append(f"p.source_id IS NOT NULL AND EXISTS (SELECT 1 FROM entries e WHERE e.source_id = s.source_id {needs_review})")
+        elif state is not None:
+            conditions.append("s.status = ? AND coalesce(p.pending_update, 0) = 0")
+            parameters.append(state)
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        base = f"FROM sources AS s LEFT JOIN {_published_sources(conn)} AS p ON p.source_id = s.source_id {where}"
         sources = [_row_dict(row) for row in conn.execute(f"""
             SELECT {_SOURCE}, s.status, s.updated_at, p.digest AS published_digest, p.no_findings_reason,
                 coalesce(p.pending_update, 0) AS pending_update,
                 (SELECT count(*) FROM entries AS e WHERE e.source_id = s.source_id) AS entry_count
-            FROM sources AS s LEFT JOIN {_published_sources(conn)} AS p ON p.source_id = s.source_id
-            ORDER BY s.updated_at DESC, s.source_id LIMIT ? OFFSET ?
-        """, (limit, offset))]
+            {base} ORDER BY {order} LIMIT ? OFFSET ?
+        """, (*parameters, limit, offset))]
+        matching = conn.execute("SELECT count(*) " + base, parameters).fetchone()[0] if filtered else sum(counts.values())
         next_offset = offset + len(sources)
         return {"sources": sources, "counts": counts,
-                "next_offset": next_offset if next_offset < sum(counts.values()) else None}
+                "next_offset": next_offset if next_offset < matching else None,
+                **({"matching_count": matching} if filtered else {})}
 
 
 def read_source(db: str, source_id: str, offset: int = 0, limit: int = 3600,
@@ -864,10 +894,13 @@ def compare(db: str, problem: str, method: str = "", limit: int = 24, papers_onl
                 "truncated": counts[1] > limit}
 
 
-def graph(db: str, query: str = "", limit: int = 100) -> dict:
+def graph(db: str, query: str = "", limit: int = 100, overview: bool = False) -> dict:
     """Return up to limit ready findings with their source, evidence, and shared labels."""
     query = _text(query, "query", allow_empty=True).strip()
     limit = _integer(limit, "limit", 1, 1000)
+    if overview and not query:
+        from .graph_overview import overview as graph_overview
+        return graph_overview(db)
     result = {"nodes": [], "edges": [], "truncated": False}
     with _connection(db) as conn:
         if not conn:

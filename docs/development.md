@@ -14,7 +14,7 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 
 以下命令从仓库根目录运行，示例使用 PowerShell。
 
-三个客户端共用发布版本号。要重建 0.7.0 的安装包，先检出 `v0.7.0` 标签，再按客户端选择下方命令。
+三个客户端共用发布版本号。要重建 0.8.0 的安装包，先检出 `v0.8.0` 标签，再按客户端选择下方命令。
 
 ## 构建 DSH 安装包
 
@@ -23,7 +23,7 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 ```powershell
 New-Item -ItemType Directory -Force dist | Out-Null
 npm pack --pack-destination dist
-tar -tf dist/dsh-research-wiki-0.7.0.tgz
+tar -tf dist/dsh-research-wiki-0.8.0.tgz
 ```
 
 `npm pack` 会先运行 `npm run build:client` 生成 `client/index.js`。只开发界面时，可以单独运行这个构建命令。生成的 TGZ 可按 [DSH 使用指南](deepseek-harness.md) 安装。

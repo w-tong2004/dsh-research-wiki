@@ -1,13 +1,17 @@
 import { wikiStyles } from './style.mjs'
-import { compactGraph } from './graph.mjs'
+import { createGraphViews, graphStyles } from './graph.mjs'
+import { createReaderViews, readerStyles } from './reader.mjs'
+import { createWorkbench } from './workbench.mjs'
 
 const TYPES = { paper: '论文', note: '笔记', trajectory: '执行轨迹', exemplar: '范例', chat: '问答', source: '来源', problem: '研究问题', method: '方法', claim: '发现', gap: '研究空白', entry: '证据', disagreement: '分歧' }
 const STATE = { ready: '已发布', pending: '待提炼', pending_update: '新版待提炼', unreviewed: '尚未复核', supported: '引文支持', contradicted: '引文反驳', insufficient: '证据不足', candidate: '候选分歧', different_conditions: '条件不同', comparable_opposite: '可比且方向相反', insufficient_evidence: '证据不足', needs_review: '需要复核' }
 const PRIMARY = { sources: '资料', discover: '找相关论文', differences: '研究分歧', graph: '关系图', hub: '课题与审计', cards: '范例与 Agent 经验', jobs: '任务' }
 const SIZE = 18
-const PASSAGE_SIZE = 1800
 const nf = new Intl.NumberFormat('zh-CN')
 const initial = { screen: 'sources', offset: 0 }
+const masterScreens = new Set(['sources', 'search', 'differences', 'discover', 'hybrid'])
+const inspectorScreens = new Set(['page', 'progress', 'difference', 'sections'])
+const allStyles = [wikiStyles, graphStyles, readerStyles].join('\n')
 
 function payload(route, browseOnly) {
   const { screen, name, offset = 0, type, query } = route
@@ -23,29 +27,91 @@ function payload(route, browseOnly) {
     case 'paths': return ['paths', { query, limit: 12 }]
     case 'hybrid': return ['hybrid_search', { query, limit: 18 }]
     case 'jobs': return browseOnly ? ['job_status', {}] : null
-    case 'sources': return ['status', { limit: SIZE, offset }]
+    case 'sources': return ['status', { limit: SIZE, offset, ...(route.kind && { kind: route.kind }),
+      ...(route.state && { state: route.state }), ...(route.sort && route.sort !== 'recent' && { sort: route.sort }) }]
     case 'page': return ['page', { page_type: type, name, limit: SIZE, offset }]
     case 'progress': return ['progress', { source_id: name, limit: SIZE, offset }]
     case 'search': return ['search', { query, limit: 24, include_raw: true, ...(browseOnly && { include_titles: true }) }]
     case 'discover': return query ? ['discover', { query, limit: 12 }] : null
-    case 'passage': return ['read', { source_id: name, digest: route.digest, offset, limit: PASSAGE_SIZE }]
+    case 'passage': return null
     case 'compare': return ['compare', { problem: name, limit: 40 }]
     case 'differences': return ['list_disagreements', { limit: SIZE, offset }]
     case 'difference': return ['read_disagreement', { disagreement_id: name }]
-    case 'graph': return ['graph', { limit: 40, ...(query ? { query } : {}) }]
+    case 'graph': return ['graph', { limit: 100, ...(!query && route.mode !== 'evidence' && { overview: true }), ...(query ? { query } : {}) }]
     default: throw new Error('未知 Wiki 页面')
   }
 }
 
-export function createWikiView(React, request, control, { browseOnly = false } = {}) {
+export function createWikiView(React, request, control, { browseOnly = false, stylesInHead = false, collaboration } = {}) {
   const tabs = browseOnly ? { ...PRIMARY, hub: '研究课题' } : PRIMARY
-  const { createElement: h, useState, useRef, useEffect } = React
+  const { createElement: h, useState, useRef, useEffect, useLayoutEffect, useDeferredValue, useCallback } = React
   const box = (className, ...children) => h('div', { className }, ...children)
   const button = (label, onClick, className = 'rw-btn', extra = {}) =>
     h('button', { type: 'button', className, onClick, ...extra }, label)
   const badge = code => code ? h('span', { className: 'rw-badge', 'data-state': code }, STATE[code] || code) : null
   const empty = (title, detail) => box('rw-empty', h('h3', null, title), detail && h('p', null, detail))
   const section = (title, count) => h('h3', { className: 'rw-section-title' }, title, count != null && h('small', null, nf.format(count)))
+  const { requestKey, useRequest, read, useHoverPreview, TopSearch, Palette, Icon, Skeleton } = createWorkbench(React, request)
+  const { Graph, Paths } = createGraphViews(React)
+  const listeners = new Set()
+  function inform(update) { listeners.forEach(listener => listener(update)) }
+  const available = () => collaboration?.getCapabilities() || {}
+
+  async function share(text, kind) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('当前没有可附加的内容。')
+    const { message, context } = available()
+    if (kind === 'message' && message) {
+      await collaboration.sendMessage(text)
+      inform({ toast: '已发送到对话' })
+      return true
+    }
+    if (kind === 'context' && context) {
+      await collaboration.addContext(text)
+      inform({ toast: '已附加到对话上下文' })
+      return true
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(text)
+      inform({ toast: '已复制' })
+    } catch {
+      inform({ copy: text })
+    }
+    return true
+  }
+
+  const { Reader, Difference, Compare } = createReaderViews(React, { request: read, share, button, badge })
+
+  function ShareAction({ text, kind = 'context' }) {
+    const [capabilities, setCapabilities] = useState(available)
+    const [busy, setBusy] = useState(false)
+    useEffect(() => collaboration?.subscribe(() => setCapabilities(available())), [])
+    const title = kind === 'message' ? (capabilities.message ? '发送到对话执行' : '复制指令') :
+      (capabilities.context ? '附加到对话上下文' : '复制证据')
+    async function act() {
+      setBusy(true)
+      try { await share(text, kind) }
+      catch (error) { inform({ toast: error?.message || '当前对话无法接收内容。' }) }
+      finally { setBusy(false) }
+    }
+    return button(title, act, 'rw-btn', { disabled:busy })
+  }
+
+  function CopyDialog({ text, close }) {
+    const content = useRef()
+    useEffect(() => {
+      const previous = document.activeElement
+      content.current?.focus()
+      content.current?.select()
+      return () => { if (previous?.isConnected) previous.focus() }
+    }, [text])
+    return h('div', { className:'rw-overlay', onClick: e => { if (e.target === e.currentTarget) close() } },
+      h('section', { role:'dialog', 'aria-modal':true, 'aria-label':'复制内容', className:'rw-palette',
+        onKeyDown: e => { if (e.key === 'Escape') close() } },
+      h('header', null, h('h3', null, '复制内容'), button('关闭', close, 'rw-link')),
+      h('p', null, '宿主限制了自动复制。内容已选中，按 Ctrl/Cmd + C 复制。'),
+      h('textarea', { ref:content, value:text, readOnly:true, 'aria-label':'待复制的内容' })))
+  }
 
   function formEvents(onSubmit) {
     if (!browseOnly) return { onSubmit }
@@ -177,7 +243,9 @@ export function createWikiView(React, request, control, { browseOnly = false } =
   }
 
   function ChatTaskPrompt({ label, text }) {
-    return h('details', null, h('summary', null, label), h('p', null, text))
+    return box('rw-chat-action',
+      h(ShareAction, { text, kind:'message' }),
+      h('details', null, h('summary', null, label), h('p', null, text)))
   }
 
   function SharedTaskPanel({ data, openDifferences }) {
@@ -202,169 +270,108 @@ export function createWikiView(React, request, control, { browseOnly = false } =
         button('查看分歧记录', openDifferences, 'rw-link')))
   }
 
-  function originalPassage(data, route) {
-    const location = data.page_ranges?.map(range => range.page) || []
-    const text = Array.from(data.content)
-    const start = route.hitStart == null ? -1 : route.hitStart - data.offset
-    const hit = start >= 0 && route.hitText && text.slice(start, start + Array.from(route.hitText).length).join('') === route.hitText
-    const end = hit ? start + Array.from(route.hitText).length : start
-    return h(React.Fragment, null,
-      data.snapshot === 'published' && h('p', { className: 'rw-index-note', role: 'status' },
-        '这篇论文已有更新。这里显示检索时命中的旧版原文，重新搜索可查看新版。'),
-      h('p', { className: 'rw-meta' },
-      '原文字符 ' + nf.format(data.offset) + ' – ' + nf.format(data.end_offset) +
-      (location.length ? ' · PDF 第 ' + location.join('、') + ' 页' : '')),
-      h('blockquote', null, hit ? h(React.Fragment, null, text.slice(0, start).join(''),
-        h('mark', null, route.hitText), text.slice(end).join('')) : data.content))
-  }
-
-  function Graph({ data, navigate, route }) {
-    const [selected, select] = useState(null)
-    const [query, setQuery] = useState(route.query || '')
-    const [more, setMore] = useState(false)
-    const [compact, setCompact] = useState(true)
-    const [supportId, setSupportId] = useState(null)
-    const { nodes, edges } = compact ? compactGraph(data) : data
-    const byId = new Map(data.nodes.map(n => [n.id, n]))
-    const current = nodes.find(n => n.id === selected) || nodes.find(n => n.type === 'problem') || nodes[0]
-    const entryNodes = data.nodes.filter(n => n.type === 'entry')
-    const adjacent = new Map()
-    for (const edge of edges) {
-      if (edge.source === current?.id) adjacent.set(edge.target, edge)
-      if (edge.target === current?.id) adjacent.set(edge.source, edge)
-    }
-    const neighbors = [...adjacent.keys()].map(id => byId.get(id)).filter(Boolean)
-    if (compact) neighbors.sort((a, b) => adjacent.get(b.id).entryIds.length - adjacent.get(a.id).entryIds.length || a.label.localeCompare(b.label))
-    const displayed = neighbors.slice(0, more ? undefined : 10)
-    const evidenceIds = compact && adjacent.get(supportId)?.entryIds
-    const choose = id => { select(id); setMore(false); setSupportId(null) }
-    const changeMode = mode => { setCompact(mode); setMore(false); setSupportId(null) }
-    const open = node => {
-      if (node.type === 'disagreement') navigate({ screen: 'difference', name: node.disagreement_id, label: node.label })
-      else if (node.type === 'entry' || node.type === 'source') navigate({ screen: 'page', type: 'source', name: node.source_id, label: node.type === 'source' ? node.label : byId.get('source:' + node.source_id)?.label })
-      else navigate({ screen: 'page', type: node.type, name: node.label, label: node.label })
-    }
-    const nodeCaption = node => {
-      if (node.type !== 'entry') return node.label
-      const source = byId.get('source:' + node.source_id)?.label || node.source_id
-      return source + ' · ' + node.label
-    }
-    return h(React.Fragment, null,
-      h('form', { className: 'rw-inline-form', ...formEvents(e => { e.preventDefault(); navigate({ screen: 'graph', query: query.trim() }) }) },
-        h('input', { value: query, onChange: e => setQuery(e.target.value), 'aria-label': '筛选关系图', placeholder: '按研究问题、方法或来源筛选' }),
-        h('button', { className: 'rw-btn', type: 'submit' }, '筛选关系图')),
-      box('rw-chips', ...['problem','method'].map(type => button(TYPES[type] + '社区', () => navigate({ screen:'communities', type }), 'rw-chip', { key:type }))),
-      route.query && button('查看匹配概念的多跳证据路径', () => navigate({ screen:'paths', query:route.query }), 'rw-link'),
-      h('div', { className: 'rw-graph-mode', role: 'group', 'aria-label': '图谱显示方式' },
-        button('核心关系', () => changeMode(true), 'rw-chip', { 'aria-pressed': compact }),
-        button('完整证据图', () => changeMode(false), 'rw-chip', { 'aria-pressed': !compact })),
-      current ? h(React.Fragment, null,
-        h('label', { className: 'rw-node-select' }, '查看节点', h('select', { value: current.id, onChange: e => choose(e.target.value) },
-          nodes.map(n => h('option', { key: n.id, value: n.id }, TYPES[n.type] + ' · ' + nodeCaption(n))))),
-        box(compact ? 'rw-compact-graph' : 'rw-graph',
-          box('rw-origin', h('span', { className: 'rw-kicker' }, TYPES[current.type]), h('h3', null, nodeCaption(current)),
-            button(current.type === 'entry' ? '查看来源' : '打开详情', () => open(current), 'rw-link')),
-          compact && displayed.length > 0 && h('svg', { className: 'rw-branches', viewBox: '0 0 100 ' + displayed.length * 64,
-            preserveAspectRatio: 'none', 'aria-hidden': true, focusable: false }, displayed.map((node, i) => {
-              const start = displayed.length * 32, end = i * 64 + 32
-              return h('path', { key: node.id, d: 'M0 ' + start + ' C45 ' + start + ' 55 ' + end + ' 100 ' + end,
-                strokeWidth: Math.min(4, 1 + Math.log2(adjacent.get(node.id).entryIds.length)), vectorEffect: 'non-scaling-stroke' })
-            })),
-          box(compact ? 'rw-compact-neighbors' : 'rw-neighbors', ...displayed.map(n =>
-            h('div', { key: n.id, className: compact ? 'rw-compact-node' : undefined },
-              h('button', { className: 'rw-neighbor', onClick: () => choose(n.id), type: 'button', title: nodeCaption(n) },
-                h('span', { className: 'rw-type' }, TYPES[n.type]), h('span', null, nodeCaption(n)), h('span', { 'aria-hidden': true }, '›')),
-              compact && button(adjacent.get(n.id).entryIds.length + ' 条证据', () => setSupportId(supportId === n.id ? null : n.id), 'rw-count-link', {
-                'aria-label': '查看与' + nodeCaption(n) + '的关联证据', 'aria-expanded': supportId === n.id,
-              }))), compact && !displayed.length && h('small', null, '该节点暂无问题或方法关联。'))),
-        neighbors.length > 10 && button(more ? '收起' : '显示其余 ' + (neighbors.length - 10) + ' 项', () => setMore(!more), 'rw-link'),
-        evidenceIds && h('section', { 'aria-label': '关联证据' }, section('关联证据', evidenceIds.length), ...evidenceIds.map(id => {
-          const entry = byId.get(id)
-          return h('article', { className: 'rw-evidence', key: id }, h('h4', null, nodeCaption(entry)),
-            entry.evidence_page != null && h('small', null, 'PDF 第 ' + entry.evidence_page + ' 页' + (entry.evidence_page_verified === false ? '（待核）' : '')),
-            h('blockquote', null, entry.evidence), button('在完整证据图中查看', () => { changeMode(false); choose(id) }, 'rw-link'))
-        })),
-        current.type === 'entry' && box('rw-evidence', badge(current.review_status),
-          current.evidence_page != null && h('small', null, 'PDF 第 ' + current.evidence_page + ' 页' + (current.evidence_page_verified === false ? '（待核）' : '')),
-          current.evidence && h('blockquote', null, current.evidence),
-          current.evidence_truncated && h('small', null, '此处为引文节选。'),
-          current.condition && h('p', null, '实验条件　' + current.condition)),
-        h('p', { className: 'rw-meta' }, '本图含 ' + entryNodes.length + ' 条证据' + (data.truncated ? '，仅显示部分结果，可缩小筛选范围。' : '。'))
-      ) : empty('没有匹配的关系', '有已发布的证据后，可以在这里查看来源、问题和方法之间的联系。'))
-  }
-
-  function Paths({ data, open }) {
-    const [selected, setSelected] = useState(0)
-    const entry = data.entries[selected]
-    if (!entry) return empty('没有找到能回到原文的路径')
-    const nodes = new Map(data.nodes.map(n => [n.id, n]))
-    const community = entry.path.map(id => nodes.get(id)).find(n => ['community','domain'].includes(n?.type))
-    return h(React.Fragment, null,
-      box('rw-chips', ...data.entries.map((e, i) => button('路径 ' + (i + 1), () => setSelected(i), 'rw-chip',
-        { key: e.source_id + '/' + e.ordinal, 'aria-pressed': i === selected }))),
-      community && h('p', { className: 'rw-meta' }, '概念社区 · ' + community.label),
-      h('ol', { className: 'rw-path' }, entry.path.map((id, i) => {
-        const link = i > 0 && data.edges.find(e => (e.source === entry.path[i-1] && e.target === id) || (e.target === entry.path[i-1] && e.source === id))
-        return h('li', { key: id }, link && h('small', null, link.type + ' · '), nodes.get(id)?.label ?? id)
-      })),
-      h('blockquote', null, entry.evidence), button('查看原文', () => open(entry)))
-  }
-
   function WikiBrowser() {
     const [route, setRoute] = useState(initial)
     const [trail, setTrail] = useState([])
-    const [query, setQuery] = useState('')
     const [refresh, setRefresh] = useState(0)
-    const [response, setResponse] = useState(null)
-    const scroll = useRef(null)
-    const key = JSON.stringify([route, refresh])
+    const [palette, setPalette] = useState(false)
+    const [collapsed, setCollapsed] = useState(false)
+    const [width, setWidth] = useState(58)
+    const [copy, setCopy] = useState('')
+    const [toast, setToast] = useState('')
+    const [localDraft, setLocalDraft] = useState('')
+    const localFilter = useDeferredValue(localDraft.trim().toLocaleLowerCase())
+    const mainScroll = useRef(null)
+    const masterScroll = useRef(null)
+    const layout = useRef(null)
+    const scrollPositions = useRef(new Map())
+    const primaryRoutes = useRef(new Map())
+    const toastTimer = useRef()
+    const hover = useHoverPreview()
+    const key = requestKey(route)
+    const task = payload(route, browseOnly)
+    const { data, error, pending: busy } = useRequest(task, refresh)
+    const masterIndex = inspectorScreens.has(route.screen) ? trail.findLastIndex(r => masterScreens.has(r.screen)) : -1
+    const master = trail[masterIndex]
+    const masterKey = master ? requestKey(master) : ''
+    const { data: masterData, error: masterError } = useRequest(master && payload(master, browseOnly), refresh)
+    const hasMain = !!data || !task
+    const hasMaster = !!masterData || master?.screen === 'discover'
     useEffect(() => {
-      let live = true
-      const controller = new AbortController()
-      const task = payload(route, browseOnly)
-      if (!task) return
-      const [action, params] = task
-      Promise.resolve().then(() => request(action, params, controller.signal)).then(
-        data => { if (live) setResponse({ key, data }) },
-        err => { if (live) setResponse({ key, error: err?.message || String(err) }) },
-      )
-      if (scroll.current) scroll.current.scrollTop = 0
-      return () => { live = false; controller.abort() }
-    }, [key])
-    const idle = (route.screen === 'jobs' && !browseOnly) || (route.screen === 'discover' && !route.query)
-    const busy = !idle && response?.key !== key
-    const data = response?.key === key && response?.data
+      const handleKey = e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.isComposing) {
+          e.preventDefault()
+          setPalette(open => !open)
+        }
+      }
+      const handleShare = notice => {
+        if (notice.copy) setCopy(notice.copy)
+        if (notice.toast) {
+          setToast(notice.toast)
+          clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setToast(''), 2600)
+        }
+      }
+      document.addEventListener('keydown', handleKey)
+      listeners.add(handleShare)
+      return () => { document.removeEventListener('keydown', handleKey); listeners.delete(handleShare); clearTimeout(toastTimer.current) }
+    }, [])
+    useLayoutEffect(() => {
+      if (hasMain && mainScroll.current) mainScroll.current.scrollTop = scrollPositions.current.get(key) || 0
+      if (PRIMARY[route.screen]) primaryRoutes.current.set(route.screen,route)
+    }, [key, hasMain])
+    useLayoutEffect(() => {
+      if (hasMaster && masterScroll.current) masterScroll.current.scrollTop = scrollPositions.current.get(masterKey) || 0
+    }, [masterKey, hasMaster])
+    function remember(id, event) {
+      if (!id) return
+      const positions = scrollPositions.current
+      positions.set(id, event.currentTarget.scrollTop)
+      if (positions.size > 90) positions.delete(positions.keys().next().value)
+    }
     const pageDigest = data?.entries?.[0]?.digest || route.digest || data?.digest
     const navigate = (next, tab = false) => {
-      if (tab) { setTrail([]); setQuery('') }
-      else if (JSON.stringify(next) !== JSON.stringify(route)) setTrail(prev => [...prev, route])
+      if (tab) {
+        setTrail([])
+        next = primaryRoutes.current.get(next.screen) || next
+      } else if (requestKey(next) !== key) setTrail(prev => [...prev.slice(-17), route])
       setRoute(next)
     }
     const previous = () => { setRoute(trail.at(-1) || initial); setTrail(trail.slice(0, -1)) }
-    const source = row => {
+    const search = useCallback(q => navigate({ screen: 'search', query: q }), [key])
+    const showPalette = useCallback(() => setPalette(true), [])
+    const sourceRoute = row => {
       const pending = row.status === 'pending' && !row.published_digest && !row.pending_update
       const screen = pending ? (browseOnly ? 'passage' : 'progress') : 'page'
-      navigate({ screen, type: 'source', name: row.source_id, label: row.title || row.source_id,
-        ...(browseOnly && { digest: screen === 'page' ? row.published_digest || row.digest : row.digest }) })
+      return { screen, type: 'source', name: row.source_id, label: row.title || row.source_id,
+        ...(browseOnly && { digest: screen === 'page' ? row.published_digest || row.digest : row.digest }) }
     }
+    const source = row => navigate(sourceRoute(row))
     const topic = item => navigate({ screen: 'page', type: item.page_type, name: item.name, label: item.label })
-    const difference = row => navigate({ screen: 'difference', name: row.disagreement_id, label: row.title })
+    const differenceRoute = row => ({ screen:'difference', name:row.disagreement_id, label:row.title })
     const title = tabs[route.screen] || ({ search: '搜索结果', passage: route.label, page: data?.title || route.label || route.name, progress: route.label || route.name,
       compare: route.name, difference: route.label || '分歧记录', ledger: route.label, lint: '证据与页面巡检', card: route.label,
       examples: '写作范例', hybrid: '混合检索', sections: '来源目录', paths: '多跳证据路径', communities: route.name || '概念社区' })[route.screen]
-    const listRow = (id, category, label, meta, state, click) => h('button', { type: 'button', className: 'rw-row', key: id, onClick: click },
+    const listRow = (id, category, label, meta, state, click, target, selected = false) => h('button', {
+      type: 'button', className: 'rw-row', key: id, onClick: click, 'aria-current': selected ? 'true' : undefined,
+      ...hover(target && payload(target, browseOnly)),
+    },
       h('span', { className: 'rw-type' }, category), h('span', { className: 'rw-row-title' }, label, meta && h('small', null, meta)),
       badge(state), h('span', { className: 'rw-arrow', 'aria-hidden': true }, '›'))
-    const pages = () => {
-      const offset = route.offset || 0
-      if (!offset && data.next_offset == null) return null
+    const pageButtons = (focus, rows, update) => {
+      const offset = focus.offset || 0
+      if (!offset && rows.next_offset == null) return null
       return h('nav', { className: 'rw-pages', 'aria-label': '分页' },
-        button('上一页', () => setRoute({ ...route, offset: Math.max(0, offset - SIZE) }), 'rw-btn', { disabled: offset === 0 }),
+        button('上一页', () => update({ ...focus, offset: Math.max(0, offset - SIZE) }), 'rw-btn', { disabled: offset === 0 }),
         h('span', { className: 'rw-meta' }, '第 ' + (Math.floor(offset / SIZE) + 1) + ' 页'),
-        button('下一页', () => setRoute({ ...route, offset: data.next_offset }), 'rw-btn', { disabled: data.next_offset == null }))
+        button('下一页', () => update({ ...focus, offset: rows.next_offset }), 'rw-btn', { disabled: rows.next_offset == null }))
     }
-    const diffRows = records => records.map(row => listRow(row.disagreement_id, '分歧', row.title,
-      row.reference_count != null ? row.reference_count + ' 条证据' : '', row.effective_status, () => difference(row)))
+    const pages = () => pageButtons(route, data, setRoute)
+    const diffRows = (records, open = navigate) => records.map(row => {
+      const to = differenceRoute(row)
+      return listRow(row.disagreement_id, '分歧', row.title,
+        row.reference_count != null ? row.reference_count + ' 条证据' : '', row.effective_status, () => open(to), to, route.name === to.name)
+    })
     function evidenceCard(e) {
       const inSource = route.screen === 'page' && route.type === 'source'
       const location = []
@@ -380,7 +387,14 @@ export function createWikiView(React, request, control, { browseOnly = false } =
         e.condition && h('p', null, '实验条件　' + e.condition),
         e.evidence && h('blockquote', null, e.evidence),
         location.length > 0 && h('small', null, location.join(' · ')),
-        browseOnly && e.source_id && e.evidence_start != null && button('查看引文原文', () => openAnchor(e), 'rw-link'),
+        box('rw-evidence-actions',
+          e.source_id && e.evidence_start != null && button('查看引文原文', () => openAnchor(e), 'rw-link'),
+          e.evidence && h(ShareAction, { text: [
+            e.title || (inSource ? data?.title : '') || e.source_id,
+            location.join(' · '),
+            e.claim,
+            '原文：' + e.evidence,
+          ].filter(Boolean).join('\n') })),
         (e.evidence_truncated || e.evidence_length > [...(e.evidence || '')].length) && h('small', null, '当前展示引文节选。'),
         e.interpretation && h('p', null, '解读　' + e.interpretation),
         e.review_reason && h('details', null, h('summary', null, (({ model: '模型', human: '人工' })[e.reviewer] || '') + '复核依据'), h('p', null, e.review_reason)))
@@ -388,6 +402,55 @@ export function createWikiView(React, request, control, { browseOnly = false } =
     const openAnchor = e => navigate({ screen: 'passage', name: e.source_id, label: e.title || e.source_id,
       digest: e.digest, offset: Math.max(0, (e.evidence_start ?? e.start ?? 0) - 90),
       hitStart: e.evidence_start ?? e.start, hitText: e.evidence_quote || e.evidence || e.quote })
+
+    const choices = (entries, value, change, label) => h('div', { className: 'rw-filter-group', role: 'group', 'aria-label': label },
+      ...entries.map(([id, caption]) => button(caption, () => change(id), 'rw-chip', { key:id, 'aria-pressed':value === id })))
+    function sourceFilters(focus, setFocus, rows) {
+      const change = (field, value) => setFocus({ ...focus, [field]:value || undefined, offset:0 })
+      return box('rw-filters',
+        choices([['','全部类型'], ...['paper','note','chat','trajectory','exemplar'].map(k => [k,TYPES[k]])],
+          focus.kind || '', value => change('kind', value), '资料类型'),
+        choices([['','全部状态'], ...['ready','pending','pending_update','needs_review'].map(k => [k,STATE[k]])],
+          focus.state || '', value => change('state', value), '资料状态'),
+        box('rw-filter-head',
+          h('input', { type:'search', value:localDraft, 'aria-label':'筛选本页资料', placeholder:'筛选本页标题',
+            onChange:e => setLocalDraft(e.target.value) }),
+          h('select', { 'aria-label':'资料排序', value:focus.sort || 'recent', onChange:e => change('sort', e.target.value) },
+            h('option',{value:'recent'},'最近更新'), h('option',{value:'title'},'按标题'), h('option',{value:'evidence'},'按证据数')),
+          rows?.matching_count != null && h('small', null, nf.format(rows.matching_count) + ' 份匹配')))
+    }
+    function sourcesList(rows, open) {
+      const matching = rows.filter(row => !localFilter || row.title?.toLocaleLowerCase().includes(localFilter))
+      return matching.length ? box('rw-list', ...matching.map(row => {
+        const to = sourceRoute(row)
+        return listRow(row.source_id, TYPES[row.kind], row.title, nf.format(row.entry_count || 0) + ' 条证据',
+          row.pending_update ? 'pending_update' : row.status, () => open(to), to, route.name === to.name)
+      })) : empty(rows.length ? '本页没有匹配标题' : '没有符合筛选条件的资料')
+    }
+    const openFromMaster = next => {
+      if (inspectorScreens.has(next.screen)) {
+        setTrail(trail.slice(0, masterIndex + 1))
+        setRoute(next)
+      } else navigate(next)
+    }
+    const updateMaster = next => setTrail(prev => prev.map((item,i) => i === masterIndex ? next : item))
+    function masterContent() {
+      if (!masterData) return masterError ? empty('资料列表暂不可用', masterError) : h(Skeleton, { route:master })
+      if (master.screen === 'sources') return h(React.Fragment, null,
+        sourceFilters(master, updateMaster, masterData), sourcesList(masterData.sources, openFromMaster),
+        pageButtons(master, masterData, updateMaster))
+      if (master.screen === 'differences') return h(React.Fragment, null,
+        box('rw-list', ...diffRows(masterData.disagreements, openFromMaster)), pageButtons(master, masterData, updateMaster))
+      const entries = masterData.papers || masterData.hits ||
+        (masterData.summaries || []).concat(masterData.title_hits || [])
+      const unique = new Map(entries.map(e => [e.source_id,e]))
+      if (!unique.size) return empty('此列表没有可预览的资料')
+      return box('rw-list', ...Array.from(unique.values(), row => {
+        const to = sourceRoute(row)
+        return listRow(row.source_id, TYPES[row.kind] || '论文', row.title, row.passage || row.summary, row.status,
+          () => openFromMaster(to), to, route.name === to.name)
+      }))
+    }
     function content() {
       switch (route.screen) {
         case 'jobs': return h(SharedTaskPanel, { data, openDifferences: () => navigate({ screen: 'differences', offset: 0 }) })
@@ -418,28 +481,14 @@ export function createWikiView(React, request, control, { browseOnly = false } =
           c.canonical || c.community, route.name ? c.finding_count+' 条证据' : c.label_count+' 个概念 · '+c.domain,'',
           () => navigate(route.name ? {screen:'paths',query:c.canonical} : {screen:'communities',type:route.type,name:c.community}))),
           !data.items.length && empty('尚未建立概念社区','在可写会话中让研究经验库为研究问题或方法建立概念社区。'), pages())
-        case 'paths': return h(Paths,{key, data,open:openAnchor})
+        case 'paths': return h(Paths,{key, data,open:openAnchor,navigate,route})
         case 'hybrid': return h(React.Fragment,null,h('p',{className:'rw-meta'},data.channels.join(' · ')),data.detail && h('p',null,data.detail),
           ...data.hits.map((r,i)=>listRow(i,TYPES[r.kind],r.title,r.passage?.slice(0,320),'',()=>r.evidence_start!=null?openAnchor(r):source(r))),!data.hits.length && empty('没有找到匹配证据'))
-        case 'passage': {
-          if (!browseOnly) return originalPassage(data, route)
-          const slice = offset => setRoute({ ...route, digest: data.digest, offset })
-          return h(React.Fragment, null,
-            box('rw-chips', button('来源目录', () => navigate({ screen: 'sections', name: route.name, digest: data.digest }), 'rw-chip'),
-              button('提炼进度', () => navigate({ screen: 'progress', name: route.name, label: route.label }), 'rw-chip'),
-              data.snapshot === 'published' && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.label}), 'rw-chip')),
-            originalPassage(data, route),
-            h('nav', { className: 'rw-pages', 'aria-label': '原文分页' },
-              button('上一段', () => slice(Math.max(0, data.offset - PASSAGE_SIZE)), 'rw-btn', { disabled: data.offset === 0 }),
-              h('span', { className: 'rw-meta' }, '共 ' + nf.format(data.total_length) + ' 个字符'),
-              button('下一段', () => slice(data.next_offset), 'rw-btn', { disabled: data.next_offset == null })))
-        }
         case 'sources': return h(React.Fragment, null,
           box('rw-counts', h('span', null, '已发布 ', h('b', null, nf.format(data.counts.ready))),
             h('span', null, '待提炼 ', h('b', null, nf.format(data.counts.pending)))),
-          data.sources.length ? box('rw-list', ...data.sources.map(row => listRow(row.source_id, TYPES[row.kind], row.title,
-            nf.format(row.entry_count) + ' 条证据', row.pending_update ? 'pending_update' : row.status, () => source(row))))
-            : empty('经验库里还没有资料', browseOnly ? '在对话中让研究经验库保存一份资料，再刷新本页。' : '在 Harness 对话中导入论文文件夹，或保存一段问答，再刷新本页。'), pages())
+          (data.counts.ready || data.counts.pending || route.kind || route.state) ? sourcesList(data.sources, navigate) :
+            empty('经验库里还没有资料', '在对话中导入论文，或保存一段问答，再刷新本页。'), pages())
         case 'progress': return h(React.Fragment, null,
           box('rw-article-head', badge(data.status), h('span', { className: 'rw-meta' }, nf.format(data.covered_chars) + ' / ' + nf.format(data.total_length) + ' 个字符已提炼')),
           h('progress', { value: data.covered_chars, max: Math.max(1, data.total_length), 'aria-label': '提炼进度' }),
@@ -452,18 +501,17 @@ export function createWikiView(React, request, control, { browseOnly = false } =
             data.pending_update && badge('pending_update'),
             route.type === 'problem' && button('对照各来源证据', () => navigate({ screen: 'compare', name: route.name }), 'rw-link')),
           !browseOnly && route.type === 'problem' && h(AnalyzeButton, { key: route.name, problem: route.name, onResult: () => setRefresh(n => n + 1) }),
-          browseOnly && route.type === 'source' && (!data.pending_update || pageDigest) && button(data.pending_update ? '阅读已发布原文' : '阅读来源原文', () => navigate({screen:'passage', name:route.name, digest:pageDigest, label:data.title || route.name}), 'rw-link'),
-          browseOnly && route.type === 'source' && data.pending_update && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.name}), 'rw-link'),
-          route.type === 'source' && button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:browseOnly ? pageDigest : data.digest }), 'rw-link'),
+          route.type === 'source' && box('rw-evidence-actions',
+            (!data.pending_update || pageDigest) && button(data.pending_update ? '阅读已发布原文' : '阅读来源原文', () => navigate({screen:'passage', name:route.name, digest:pageDigest, label:data.title || route.name})),
+            data.pending_update && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.name}), 'rw-link'),
+            button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:pageDigest, label:data.title || route.label }), 'rw-link')),
           data.summary && h(React.Fragment, null, section('摘要'), h('p', { className: 'rw-reason' }, data.summary)),
           section('证据', data.entry_count),
           data.entries.length ? data.entries.map(evidenceCard) : empty('暂无证据条目', data.no_findings_reason),
           data.related_pages.length > 0 && h(React.Fragment, null, section('关联页面'),
             box('rw-chips', ...data.related_pages.map(r => button(TYPES[r.page_type] + ' · ' + r.label, () => topic(r), 'rw-chip', { key: r.page_type + r.name })))),
           data.disagreements?.length > 0 && h(React.Fragment, null, section('关联分歧'), box('rw-list', ...diffRows(data.disagreements))), pages())
-        case 'compare': return h(React.Fragment, null,
-          h('p', { className: 'rw-meta' }, '关联 ' + data.source_count + ' 个来源 · 此页列出 ' + data.entries.length + ' 条证据' + (data.truncated ? '（部分结果）' : '')),
-          data.entries.length ? data.entries.map(evidenceCard) : empty('暂无可对照的证据'))
+        case 'compare': return h(Compare, { data, route, openAnchor, evidenceCard, source })
         case 'search': {
           const titles = data.title_hits || []
           const found = titles.length + data.entries.length + data.summaries.length + (data.raw_hits?.length || 0)
@@ -475,7 +523,7 @@ export function createWikiView(React, request, control, { browseOnly = false } =
               box('rw-list', ...titles.map(r => listRow(r.source_id, TYPES[r.kind], r.title, '', r.status, () =>
                 navigate({ screen: 'passage', name: r.source_id, label: r.title, digest: r.digest }))))),
             data.summaries.length > 0 && h(React.Fragment, null, section('来源摘要', data.summaries.length),
-              box('rw-list', ...data.summaries.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.summary, r.pending_update ? 'pending_update' : '', () => source(r))))),
+              box('rw-list', ...data.summaries.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.summary, r.pending_update ? 'pending_update' : '', () => source(r), sourceRoute(r))))),
             data.entries.length > 0 && h(React.Fragment, null, section('证据', data.entries.length), ...data.entries.map(evidenceCard)),
             data.raw_hits?.length > 0 && h(React.Fragment, null, section('原文命中', data.raw_hits.length),
               box('rw-list', ...data.raw_hits.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.passage, r.status, () =>
@@ -484,44 +532,91 @@ export function createWikiView(React, request, control, { browseOnly = false } =
           button('打开论文分歧扫描任务', () => navigate({ screen: 'jobs' }), 'rw-link'),
           data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
             : empty('还没有分歧记录', '扫描已发布论文，找出值得对照的结果。'), pages())
-        case 'difference': return h(React.Fragment, null,
-          box('rw-article-head', badge(data.effective_status), data.stale && h('span', { className: 'rw-meta' }, '原判定为' + STATE[data.status])),
-          h('p', { className: 'rw-reason' }, data.reason),
-          Object.keys(data.conditions || {}).length > 0 && h(React.Fragment, null, section('可比条件'), h('dl', { className: 'rw-conditions' },
-            Object.entries(data.conditions).map(([k, v]) => h('div', { key: k },
-              h('dt', null, ({ dataset_or_task: '数据或任务', metric: '指标', baseline: '基线', budget: '预算' })[k]),
-              h('dd', null, ({ match: '可比', different: '不同', unknown: '未知', not_applicable: '不适用' })[v.assessment] + ' · ' + v.detail))))),
-          section('双方证据', data.entries.length), ...data.entries.map(ref => h('div', { key: JSON.stringify([ref.source_id, ref.ordinal]), className: 'rw-reference' },
-            h('small', { className: 'rw-meta' }, ({ positive: '正向', negative: '反向', neutral: '中性', unclear: '方向待定' })[ref.direction] +
-              (ref.issue ? ' · ' + ({ source_updated: '来源已有更新', evidence_review_downgraded: '证据需重新评估', entry_missing: '原条目已不可用', entry_changed: '原条目已变化' })[ref.issue] : '')),
-            ref.entry ? evidenceCard(ref.entry) : h('p', null, ref.source_id + ' · 引用版本 ' + ref.digest.slice(0, 12)))))
-        case 'graph': return h(Graph, { key, data, navigate, route })
+        case 'difference': return h(Difference, { data, route, openAnchor, evidenceCard, source })
+        case 'graph': return h(Graph, { key, data, navigate, route, open:openAnchor })
       }
     }
     const active = PRIMARY[route.screen] ? route.screen : route.screen === 'difference' ? 'differences' :
       [...trail].reverse().find(r => PRIMARY[r.screen])?.screen || 'sources'
-    return h('section', { className: 'rw-view', 'aria-label': '研究经验库', ref: scroll },
-      h('style', null, wikiStyles),
-      box('rw-wrap', h('header', { className: 'rw-header' },
-        box('rw-brand', h('span', { className: 'rw-mark', 'aria-hidden': true }), h('h1', null, '研究经验库')),
-        route.screen !== 'discover' && h('form', { className: 'rw-search', role: 'search', ...formEvents(e => { e.preventDefault(); if (query.trim()) navigate({ screen: 'search', query: query.trim() }) }) },
-          h('input', { type: 'search', 'aria-label': '搜索经验库', placeholder: '搜索问题、方法或原文', value: query, onChange: e => setQuery(e.target.value) }),
-          h('button', { className: 'rw-btn', type: 'submit', disabled: !query.trim() }, '搜索'))),
-      h('nav', { className: 'rw-tabs', 'aria-label': '经验库导航' }, Object.entries(tabs).map(([id, label]) =>
-        button(label, () => navigate({ screen: id, offset: 0 }, true), 'rw-tab', { key: id, 'aria-current': active === id ? 'page' : undefined }))),
-      h('main', { className: 'rw-main', 'aria-busy': busy },
-        trail.length > 0 && button('‹ 返回', previous, 'rw-link rw-back'),
-        box('rw-heading', h('h2', null, title), !idle && route.screen !== 'discover' && button('刷新', () => setRefresh(prev => prev + 1), 'rw-link')),
-        route.screen === 'jobs' && !browseOnly ? h(BatchPanel, { openDifferences: () => navigate({ screen: 'differences', offset: 0 }) }) : route.screen === 'discover' ? h(Discovery, { query: route.query, data, busy, error: !idle && !busy && response?.error,
-          openJobs: () => navigate({ screen: 'jobs' }),
-          submit: question => question === route.query ? setRefresh(prev => prev + 1) : navigate({ screen: 'discover', query: question }),
-          retry: () => setRefresh(prev => prev + 1),
-          openPaper: paper => navigate({ screen: 'passage', name: paper.source_id, label: paper.title, digest: paper.digest,
-            offset: Math.max(0, (paper.evidence_start ?? 0) - 180), hitStart: paper.evidence_start, hitText: paper.passage }) }) :
-        busy ? h('p', { role: 'status', className: 'rw-notice' }, '正在读取本地经验库…') :
-        response?.error ? box('rw-empty', h('h3', { role: 'alert' }, '读取失败'), h('p', null, response.error),
-          route.screen === 'passage' && h('p', null, '如果论文已更新或移除，请返回并重新检索。'),
-          button('重试', () => setRefresh(prev => prev + 1))) : data && content())))
+    const refreshData = () => setRefresh(n => n + 1)
+    const crumbs = trail.slice(-3)
+    const labels = { search:'搜索结果', hybrid:'混合检索', sections:'来源目录', paths:'多跳证据路径' }
+    const routeLabel = target => tabs[target.screen] || target.label || labels[target.screen] || target.name
+    const split = !!master
+    const navItems = Object.entries(tabs).map(([screen,label]) => ({ label, route:{ screen, offset:0 } }))
+    const paletteSources = (data?.sources || masterData?.sources || []).map(row => ({ label:row.title, route:sourceRoute(row) }))
+    function resize(event) {
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+      const bounds = layout.current.getBoundingClientRect()
+      if (bounds.width) setWidth(Math.round(Math.max(38,Math.min(74,(bounds.right-event.clientX)/bounds.width*100))))
+    }
+    const separator = h('div', {
+      className:'rw-resize', role:'separator', tabIndex:0, 'aria-orientation':'vertical', 'aria-label':'调整详情宽度',
+      'aria-valuemin':38,'aria-valuemax':74,'aria-valuenow':width,
+      onPointerDown:e => { e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId) },
+      onPointerMove:resize,
+      onKeyDown:e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        setWidth(n => Math.max(38,Math.min(74,n+(e.key === 'ArrowLeft'? 3 : -3))))
+      },
+    })
+    let main
+    if (route.screen === 'passage') {
+      main = h(Reader, { key, route, navigate })
+    } else if (route.screen === 'jobs' && !browseOnly) {
+      main = h(BatchPanel, { openDifferences:() => navigate({ screen:'differences', offset:0 }) })
+    } else if (route.screen === 'discover') {
+      main = h(Discovery, { query:route.query, data, busy, error,
+        openJobs:() => navigate({screen:'jobs'}),
+        submit:question => question === route.query ? refreshData() : navigate({ screen:'discover', query:question }),
+        retry:refreshData,
+        openPaper:paper => navigate({ screen:'passage', name:paper.source_id, label:paper.title, digest:paper.digest,
+          offset:Math.max(0,(paper.evidence_start ?? 0)-180), hitStart:paper.evidence_start, hitText:paper.passage }),
+      })
+    } else if (busy) {
+      main = h(Skeleton, { route })
+    } else if (error && !data) {
+      main = box('rw-empty', h('h3', { role:'alert' }, '读取失败'), h('p', null, error), button('重试', refreshData))
+    } else if (data) {
+      main = h(React.Fragment, null, error && h('p', { className:'rw-index-note', role:'status' }, '刷新失败，仍显示上次读取的内容。'),
+        content())
+    }
+    return h('section', { className:'rw-view', 'aria-label':'研究经验库', 'data-collapsed':collapsed },
+      !stylesInHead && h('style', null, allStyles),
+      h('header', { className:'rw-header' },
+        box('rw-brand', button(collapsed ? '展开导航' : '折叠导航', () => setCollapsed(v => !v), 'rw-nav-toggle', {
+          'aria-label':collapsed ? '展开导航' : '折叠导航', 'aria-expanded':!collapsed }),
+        h('span', { className:'rw-mark','aria-hidden':true }), h('h1', null, '研究经验库')),
+        h(TopSearch, { formEvents, onSearch:search, onPalette:showPalette })),
+      h('div', { className:'rw-workspace' },
+        h('nav', { className:'rw-tabs', 'aria-label':'经验库导航' }, navItems.map(({route:to,label}) =>
+          button(h(React.Fragment, null, h(Icon,{name:to.screen}), h('span',null,label)), () => navigate(to,true),
+            'rw-tab', { key:to.screen, 'aria-label':label, title:label, 'aria-current':active === to.screen ? 'page' : undefined }))),
+        h('div', { className:'rw-content', ref:layout, 'data-split':split, style:{'--rw-inspector-width':width + '%'} },
+          split && h('aside', { className:'rw-pane rw-master', 'aria-label':'保留列表', ref:masterScroll,
+            onScroll:e => remember(masterKey,e) },
+            h('div', {className:'rw-main'}, h('h2',{className:'rw-master-title'},routeLabel(master)), masterContent())),
+          split && separator,
+          h('main', { className:split ? 'rw-pane rw-inspector' : 'rw-pane', 'aria-busy':busy, ref:mainScroll,
+            onScroll:e => remember(key,e) },
+            h('div', { className:'rw-main', 'data-screen':route.screen },
+              trail.length > 0 && h('nav',{ className:'rw-crumbs', 'aria-label':'页面路径' },
+                button('‹ 返回', previous, 'rw-link rw-back'),
+                ...crumbs.map((item,i) => h('span',{ key:requestKey(item)+i },
+                  h('span',{'aria-hidden':true},' / '),
+                  button(routeLabel(item), () => {
+                    const absolute = trail.length - crumbs.length + i
+                    setRoute(item); setTrail(trail.slice(0,absolute))
+                  }, 'rw-link'))),
+                h('span',{ 'aria-current':'page' },' / ' + (title || '原文'))),
+              box('rw-heading', h('h2',null,title || '原文'), !!task && route.screen !== 'discover' && button('刷新',refreshData,'rw-link')),
+              route.screen === 'sources' && sourceFilters(route, setRoute, data),
+              main)))),
+      palette && h(Palette, { close:() => setPalette(false), routes:navItems, preview:paletteSources,
+        select:next => { setPalette(false); navigate(next, !next.query && !!PRIMARY[next.screen]) } }),
+      copy && h(CopyDialog,{text:copy,close:() => setCopy('')}),
+      toast && h('div',{ className:'rw-toast', role:'status' },toast))
   }
   return WikiBrowser
 }

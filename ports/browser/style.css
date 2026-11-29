@@ -1,18 +1,9 @@
-:root { color-scheme: light dark; background: Canvas; color: CanvasText }
+:root {
+  color-scheme: light dark;
+  background: var(--color-background-primary, Canvas);
+  color: var(--color-text-primary, CanvasText);
+}
 html, body { margin: 0 }
 body, #root { min-width: 0 }
-#root > .rw-view { height: auto; min-height: 100dvh }
-.rw-view .rw-tabs { flex-wrap: wrap; column-gap: clamp(14px, 3vw, 28px); row-gap: 0 }
-.rw-view .rw-tab { white-space: nowrap }
-.rw-view blockquote { overflow-wrap: anywhere }
-.rw-view .rw-article-head ~ .rw-link + .rw-link { margin-inline-start: 16px }
-.rw-view .rw-chips + .rw-meta { margin-top: 12px }
-html[data-embedded="true"]:not([data-mode="fullscreen"]) #root > .rw-view {
-  min-height: 0; max-height: 600px; overflow-y: auto; overscroll-behavior: contain
-}
-html[data-embedded="true"] .rw-wrap { padding: 16px clamp(12px, 3vw, 26px) 24px }
-html[data-embedded="true"] .rw-header { gap: 10px }
-html[data-embedded="true"] .rw-brand h1 { font-size: 23px }
-html[data-embedded="true"] .rw-tabs { margin-top: 12px }
-html[data-embedded="true"] .rw-main { margin-top: 14px }
-html[data-embedded="true"] .rw-row { padding-block: 8px }
+#root > .rw-view { height: 100dvh; min-height: 0 }
+html[data-mode="inline"] #root > .rw-view { height: clamp(440px, 100dvh, 680px); }

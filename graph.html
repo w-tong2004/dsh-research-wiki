@@ -2,128 +2,355 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>研究经验库 · 关系图</title>
 <style>
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#182f35;background:#f6f7f3}
-main{max-width:1500px;margin:auto;padding:24px}h1{font-size:25px;margin:0 0 12px}
-header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}input,button{background:#fff;border:1px solid #adbbb8;border-radius:5px;padding:7px 10px;font:inherit;color:inherit}
-input{width:min(310px,100%)}button{cursor:pointer}#count{color:#51645e}.stage{max-height:68vh;overflow:auto;background:#fff;border:1px solid #c6d3cf;border-radius:8px;margin:14px 0}
-svg{display:block;width:100%;min-width:840px}svg text{font:13px system-ui,sans-serif;fill:#193635;pointer-events:none}
-svg g[role=button]{cursor:pointer}svg g[role=button]:focus rect,svg g[role=button]:hover rect{stroke:#173938;stroke-width:2px}
-aside{padding:13px 18px;background:#e8efeb;overflow-wrap:anywhere}aside p{margin:2px 0;white-space:pre-wrap}
-.key{font-weight:650}
+:root{color-scheme:light dark;--paper:light-dark(#fbfcfb,#101925);--surface:light-dark(#fff,#162230);--ink:light-dark(#162b37,#ebf1f4);--quiet:light-dark(#526771,#b5c4ce);--border:light-dark(#d6e0e4,#425262);--accent:light-dark(#176257,#82d4c5);font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--paper)}main{width:min(1570px,100%);margin:auto;padding:clamp(12px,2vw,30px)}h1{font-size:clamp(22px,2vw,33px);letter-spacing:-.03em;margin:0 0 16px}
+header,.controls,#results,#legend,#related{display:flex;align-items:center;flex-wrap:wrap;gap:8px}header{margin-bottom:11px}
+form{display:flex;align-items:center;gap:6px;flex:0 1 380px}input{min-width:0;flex:1}
+button,input{color:inherit;font:inherit;background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:6px 10px}
+button{cursor:pointer}button:disabled{cursor:default;opacity:.5}button:hover:not(:disabled){border-color:var(--accent)}button[aria-pressed=true]{border-color:var(--accent);background:var(--accent);color:var(--paper)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.shell{display:grid;grid-template-columns:minmax(0,1fr) minmax(235px,29%);gap:14px}.stage{height:clamp(410px,67vh,780px);position:relative;overflow:hidden;border:1px solid var(--border);border-radius:12px;background:radial-gradient(circle,var(--border) 1px,transparent 1.2px) 0 0/18px 18px,var(--surface)}
+#graph{display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-2px}#graph:active{cursor:grabbing}
+.controls{position:absolute;bottom:10px;left:10px;background:var(--surface);border:1px solid var(--border);padding:4px 6px;border-radius:9px}
+.controls button{padding:3px 8px}.controls span,#count,#legend{color:var(--quiet)}
+#minimap{width:124px;height:84px;position:absolute;right:10px;bottom:10px;padding:0;overflow:hidden}#minimap canvas{width:100%;height:100%;display:block}
+aside{min-width:0;overflow:auto;max-height:clamp(410px,67vh,780px);border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px;overflow-wrap:anywhere}aside h2{font-size:17px;line-height:1.4;margin:3px 0 7px}aside p{margin:6px 0;white-space:pre-wrap}aside blockquote{margin:8px 0;padding-inline-start:10px;border-inline-start:2px solid var(--accent);white-space:pre-wrap}
+.label{font-size:12px;color:var(--quiet)}#results{margin:0 0 10px}#results:empty{display:none}#related button,#results button{max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}#legend{margin-top:11px;gap:12px;font-size:12px}#legend i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-inline-end:4px}
+@media(max-width:780px){.shell{grid-template-columns:1fr}aside{max-height:none}.stage{height:440px}}
+@media(max-width:420px){.stage{height:355px}#minimap{width:86px;height:58px}.controls{gap:4px}}
 </style>
 <main>
-<h1>研究经验库关系图</h1>
-<header><label>筛选 <input id="filter" type="search" placeholder="输入问题、方法或论文名"></label>
-<button id="reset">显示全部</button><span id="count" aria-live="polite"></span></header>
-<div class="stage"><svg id="graph" role="group" aria-label="资料与研究知识的关联"></svg></div>
-<aside id="detail" aria-live="polite">点击节点查看关联来源与证据。</aside>
+  <h1>研究经验库关系图</h1>
+  <header>
+    <form id="search"><label for="filter">节点</label><input id="filter" type="search" placeholder="问题、方法或论文名" autocomplete="off"><button id="find" type="submit">定位</button></form>
+    <button id="reset" type="button">清除选择</button>
+    <div role="group" aria-label="高亮邻域"><button id="one" type="button" aria-pressed="true">一跳</button> <button id="two" type="button" aria-pressed="false">两跳</button></div>
+    <span id="count" aria-live="polite"></span>
+  </header>
+  <div id="results" aria-label="节点搜索结果"></div>
+  <div class="shell">
+    <div class="stage" id="stage">
+      <canvas id="graph" tabindex="0" role="img" aria-label="论文和证据关系图，可滚轮缩放、拖拽平移，也可通过搜索定位"></canvas>
+      <div class="controls" role="group" aria-label="画布缩放与定位">
+        <button id="out" type="button" aria-label="缩小">−</button><button id="in" type="button" aria-label="放大">+</button>
+        <button id="fit" type="button">适应画布</button><span id="scale"></span>
+      </div>
+      <button id="minimap" type="button" aria-label="关系图小地图，点击居中"><canvas id="mini" aria-hidden="true"></canvas></button>
+    </div>
+    <aside aria-label="图谱详情"><div id="detail" aria-live="polite">点击节点查看关联来源与证据。</div><div id="related"></div></aside>
+  </div>
+  <div id="legend" aria-label="图例"></div>
 </main>
 <script type="application/json" id="data">__WIKI_GRAPH_DATA__</script>
 <script>
 'use strict';
-const data = JSON.parse(document.getElementById('data').textContent);
+const by = id => document.getElementById(id);
+const data = JSON.parse(by('data').textContent);
 const labels = {source:'来源',entry:'证据',problem:'研究问题',method:'方法',gap:'研究空白',claim:'发现',disagreement:'研究分歧'};
-const colors = {source:'#cde5de',entry:'#f6e7c9',problem:'#dbe8ff',method:'#eadff7',gap:'#fae2de',claim:'#e2efcf',disagreement:'#ffd6be'};
-const statusLabels = {unreviewed:'待核对',supported:'引文支持',contradicted:'引文相反',insufficient:'证据不足',
-  candidate:'候选分歧',different_conditions:'实验条件不同',comparable_opposite:'条件可比且方向相反',
-  insufficient_evidence:'证据不足',needs_review:'来源已变，需要复核'};
-const nodes = data.nodes;
-const edges = data.edges;
-const byId = new Map(nodes.map(node => [node.id,node]));
-const near = new Map(nodes.map(node => [node.id,new Set()]));
-for (const edge of edges) {
-  near.get(edge.source)?.add(edge.target);
-  near.get(edge.target)?.add(edge.source);
+const colors = {source:['#265d9a','#8ebefd'],entry:['#566b76','#a6c0cb'],problem:['#215f59','#68cdbc'],method:['#704aa1','#c5a2f3'],gap:['#a24455','#f0a2b0'],claim:['#965322','#e4a26c'],disagreement:['#a64f1e','#ffad78']};
+const states = {unreviewed:'待复核',supported:'引文支持',contradicted:'引文相反',insufficient:'证据不足',candidate:'待核对',different_conditions:'实验条件不同',comparable_opposite:'可比且方向相反',insufficient_evidence:'证据不足',needs_review:'来源已变，需要复核'};
+const graph = by('graph'), mini = by('mini'), stage = by('stage'), field = by('filter'), detail = by('detail'), related = by('related');
+const nodes = new Map(data.nodes.map(node => [node.id,node]));
+const near = new Map(data.nodes.map(node => [node.id,new Set()]));
+for (const {source,target} of data.edges) {
+  if (!nodes.has(source) || !nodes.has(target)) continue;
+  near.get(source).add(target);
+  near.get(target).add(source);
 }
-const graph = document.getElementById('graph');
-const field = document.getElementById('filter');
-const detail = document.getElementById('detail');
-let selected = null;
-function svg(tag,attrs,parent) {
-  const el = document.createElementNS('http://www.w3.org/2000/svg',tag);
-  for (const [name,value] of Object.entries(attrs)) el.setAttribute(name,value);
-  parent.appendChild(el);
+const sources = data.nodes.filter(n => n.type === 'source');
+const owner = new Map(sources.map(node => [node.id, node.id]));
+for (const [id, root] of owner) for (const neighbor of near.get(id)) if (!owner.has(neighbor)) owner.set(neighbor, root);
+const groups = new Map(sources.map(node => [node.id, []]));
+for (const node of data.nodes) {
+  const group = owner.get(node.id) || '';
+  if (!groups.has(group)) groups.set(group, []);
+  groups.get(group).push(node);
+}
+const grid = Math.ceil(Math.sqrt(groups.size));
+const size = 68 + 25 * Math.sqrt(Math.max(1, ...[...groups.values()].map(group => group.length)));
+const points = new Map();
+let groupIndex = 0;
+for (const [root, group] of groups) {
+  const x0 = (groupIndex % grid) * size, y0 = Math.floor(groupIndex / grid) * size;
+  groupIndex++;
+  let index = 0;
+  for (const node of group) {
+    const ring = node.id === root ? 0 : ++index;
+    const angle = ring * Math.PI * (3 - Math.sqrt(5)), radius = Math.sqrt(ring) * 11;
+    points.set(node.id, { node, x:x0 + Math.cos(angle)*radius, y:y0 + Math.sin(angle)*radius });
+  }
+}
+const list = [...points.values()];
+const links = data.edges.flatMap(edge => points.has(edge.source) && points.has(edge.target) ? [[points.get(edge.source), points.get(edge.target)]] : []);
+const bounds = {
+  left: Math.min(0, ...list.map(p => p.x)) - 16,
+  top: Math.min(0, ...list.map(p => p.y)) - 16,
+  right: Math.max(0, ...list.map(p => p.x)) + 16,
+  bottom: Math.max(0, ...list.map(p => p.y)) + 16,
+};
+const width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+const reduced = globalThis.matchMedia('(prefers-color-scheme: dark)');
+let selected = null, hover = null, hops = 1, highlighted = new Map();
+let camera = { x:0, y:0, zoom:1 }, area = { width:1, height:1 }, pointer = null, frame = 0;
+let matches = [];
+const shortLabels = new Map();
+const clamp = (n,min,max) => Math.max(min, Math.min(n,max));
+const color = node => (colors[node.type] || colors.entry)[Number(reduced.matches)];
+const caption = node => node.type === 'entry'
+  ? [nodes.get('source:' + node.source_id)?.label, node.label].filter(Boolean).join(' · ')
+  : node.label || node.id;
+
+function text(tag,value,parent,className) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  el.textContent = value;
+  parent.append(el);
   return el;
 }
-function neighborhood(ids) {
-  const visible = new Set(ids);
-  for (const id of ids) {
-    for (const next of near.get(id) || []) {
-      visible.add(next);
-      if (byId.get(next)?.type==='entry') for(const related of near.get(next)) visible.add(related);
+function button(value,parent,handler) {
+  const el = text('button',value,parent);
+  el.type = 'button';
+  el.addEventListener('click',handler);
+}
+function labelPaint() {
+  const legend = by('legend');
+  legend.replaceChildren();
+  for (const type of new Set(data.nodes.map(node => node.type))) {
+    const item = document.createElement('span');
+    const dot = document.createElement('i');
+    dot.style.backgroundColor = color({type});
+    item.append(dot, document.createTextNode(labels[type] || type));
+    legend.append(item);
+  }
+  schedule();
+}
+function available() {
+  return { width:stage.clientWidth, height:stage.clientHeight };
+}
+function fit() {
+  area = available();
+  const zoom = clamp(Math.min((area.width-42)/width, (area.height-38)/height),.025,2.2);
+  camera = { zoom, x:area.width/2 - (bounds.left + width/2)*zoom, y:area.height/2 - (bounds.top + height/2)*zoom };
+  schedule();
+}
+function center(point, zoom = camera.zoom) {
+  camera = { zoom, x:area.width/2 - point.x*zoom, y:area.height/2 - point.y*zoom };
+  schedule();
+}
+function zoomAt(factor, x = area.width/2, y = area.height/2) {
+  const zoom = clamp(camera.zoom*factor,.025,5);
+  const scale = zoom/camera.zoom;
+  camera = { zoom, x:x-(x-camera.x)*scale, y:y-(y-camera.y)*scale };
+  schedule();
+}
+function canvas(target,w,h) {
+  const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+  const dw = Math.max(1,Math.round(w*dpr)), dh = Math.max(1,Math.round(h*dpr));
+  if (target.width !== dw) target.width = dw;
+  if (target.height !== dh) target.height = dh;
+  const ctx = target.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  return ctx;
+}
+function mapFrame(w,h) {
+  const scale = Math.min((w-10)/width,(h-10)/height);
+  return {scale,x:(w-width*scale)/2-bounds.left*scale,y:(h-height*scale)/2-bounds.top*scale};
+}
+function shortened(ctx,node) {
+  if (shortLabels.has(node.id)) return shortLabels.get(node.id);
+  const value = node.label || '';
+  if (ctx.measureText(value).width <= 188) {
+    shortLabels.set(node.id,value);
+    return value;
+  }
+  const chars = Array.from(value);
+  let low = 0, high = chars.length;
+  while (high-low>1) {
+    const middle = (low+high) >> 1;
+    if (ctx.measureText(chars.slice(0,middle).join('')+'…').width > 188) high = middle;
+    else low = middle;
+  }
+  const result = chars.slice(0,low).join('')+'…';
+  shortLabels.set(node.id,result);
+  return result;
+}
+function render() {
+  frame = 0;
+  const {x,y,zoom} = camera, {width:w,height:h} = area;
+  const ctx = canvas(graph,w,h);
+  const style = getComputedStyle(stage);
+  const same = (p,q) => (!selected || (highlighted.has(p.node.id) && highlighted.has(q.node.id)));
+  const onscreen = (a,b) => a > -28 && a < w+28 && b > -28 && b < h+28;
+  ctx.strokeStyle = style.color;
+  for (const [p,q] of links) {
+    const px = p.x*zoom+x, py = p.y*zoom+y, qx = q.x*zoom+x, qy = q.y*zoom+y;
+    if (!onscreen(px,py) && !onscreen(qx,qy)) continue;
+    ctx.globalAlpha = same(p,q) ? .4 : .07;
+    ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(qx,qy); ctx.stroke();
+  }
+  ctx.font = '12px system-ui, sans-serif';
+  for (const {node,x:px,y:py} of list) {
+    const sx = px*zoom+x, sy = py*zoom+y;
+    if (!onscreen(sx,sy)) continue;
+    const active = [selected,hover].includes(node.id);
+    const visible = !selected || highlighted.has(node.id);
+    const radius = active ? 7.5 : node.type === 'source' ? 5.8 : 4.1;
+    ctx.globalAlpha = visible || active ? 1 : .22;
+    ctx.fillStyle = color(node);
+    ctx.beginPath();ctx.arc(sx,sy,radius,0,2*Math.PI);ctx.fill();
+    if (active || (visible && zoom>.85 && (node.type === 'source' || zoom>1.6 && node.type !== 'entry'))) {
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = style.backgroundColor;
+      const label = shortened(ctx,node);
+      ctx.strokeText(label,sx+radius+5,sy+4);
+      ctx.fillStyle = style.color;
+      ctx.fillText(label,sx+radius+5,sy+4);
+      ctx.lineWidth = 1;
     }
   }
-  return visible;
+  const mw = mini.clientWidth, mh = mini.clientHeight;
+  const map = canvas(mini,mw,mh), at = mapFrame(mw,mh);
+  for (const p of list) {
+    map.globalAlpha = p.node.id === selected ? 1 : .52;
+    map.fillStyle = color(p.node);
+    map.fillRect(at.x+p.x*at.scale-1,at.y+p.y*at.scale-1,2,2);
+  }
+  map.globalAlpha = 1;
+  map.strokeStyle = color({type:'problem'});
+  map.strokeRect(at.x-x*at.scale/zoom,at.y-y*at.scale/zoom,w*at.scale/zoom,h*at.scale/zoom);
 }
-function line(parent, key, value) {
-  if (!value) return;
-  const row = document.createElement('p');
-  const label = document.createElement('span');
-  label.className='key'; label.textContent=key+'　';
-  row.append(label,document.createTextNode(value)); parent.appendChild(row);
+function schedule() {
+  const scale = by('scale'), value = Math.round(camera.zoom*100)+'%';
+  if (scale.textContent !== value) scale.textContent = value;
+  if (!frame) frame = requestAnimationFrame(render);
 }
-function inspect(node) {
-  selected=node.id; field.value='';
+function neighborhood() {
+  highlighted = new Map();
+  if (!selected) return;
+  highlighted.set(selected,0);
+  for (const [id,distance] of highlighted) {
+    if (distance >= hops) continue;
+    for (const next of near.get(id)) if (!highlighted.has(next)) highlighted.set(next,distance+1);
+  }
+}
+function inspect(id, move = true) {
+  selected = id;
+  neighborhood();
   detail.replaceChildren();
-  line(detail,labels[node.type]||node.type,node.label);
-  line(detail,'状态',statusLabels[node.effective_status || node.review_status]);
-  if (node.pending_update) line(detail,'版本','显示上次已发布结果，新版正在提炼。');
-  line(detail,'依据',node.review_reason || node.reason);
-  line(detail,'分歧编号',node.disagreement_id);
-  line(detail,'条件',node.condition);
-  line(detail,'PDF 页码',node.evidence_page);
-  line(detail,node.evidence_truncated?'原文节选':'原文',node.evidence);
-  line(detail,'来源编号',node.source_id);
-  const adjacent=[...(near.get(node.id)||[])].map(id=>byId.get(id));
-  if (node.type!=='entry') line(detail,'关联',adjacent.length+' 项，点击证据节点可查看摘录。');
-  draw();
+  related.replaceChildren();
+  const node = nodes.get(id);
+  if (!node) {
+    detail.textContent = '点击节点查看关联来源与证据。';
+    schedule();
+    return;
+  }
+  text('span',labels[node.type] || node.type,detail,'label');
+  text('h2',caption(node),detail);
+  if (node.effective_status || node.review_status) text('p',states[node.effective_status || node.review_status] || '待复核',detail);
+  if (node.pending_update) text('p','当前显示已发布版本。',detail);
+  if (node.evidence_page != null) text('p','PDF 第 '+node.evidence_page+' 页',detail);
+  if (node.condition || node.reason || node.review_reason) text('p',node.condition || node.reason || node.review_reason,detail);
+  if (node.evidence) text('blockquote',node.evidence,detail);
+  if (node.evidence_truncated) text('p','此处为引文节选。',detail,'label');
+  if (node.source_id) text('p','来源编号 '+node.source_id,detail,'label');
+  if (node.disagreement_id) text('p','分歧编号 '+node.disagreement_id,detail,'label');
+  if (highlighted.size > 1) text('p','关联节点 '+(highlighted.size-1),detail,'label');
+  for (const [next] of [...highlighted].slice(1,15)) button(caption(nodes.get(next)),related,()=>inspect(next));
+  if (move) center(points.get(id),Math.max(camera.zoom,.9));
+  else schedule();
 }
-function draw() {
-  graph.replaceChildren();
-  const needle = field.value.trim().toLocaleLowerCase();
-  const matches = selected ? [selected] : nodes.filter(n=>(n.label||'').toLocaleLowerCase().includes(needle)).map(n=>n.id);
-  const subset = (selected||needle) ? neighborhood(matches) : new Set(byId.keys());
-  const groups=[[],[],[]];
-  for (const node of nodes) if (subset.has(node.id)) groups[node.type==='source'?0:node.type==='entry'?1:2].push(node);
-  const positions=new Map();
-  const height=Math.max(120,60+Math.max(...groups.map(g=>g.length))*40);
-  graph.setAttribute('viewBox','0 0 1050 '+height);
-  for (const [col,items] of groups.entries()) {
-    svg('text',{x:16+350*col,y:22},graph).textContent=['资料','实验或证据片段','问题、方法、发现与分歧'][col];
-    items.forEach((node,i)=>positions.set(node.id,[16+350*col,36+40*i]));
-  }
-  for (const edge of edges) {
-    const a=positions.get(edge.source),b=positions.get(edge.target);
-    if (!a||!b) continue;
-    svg('line',{x1:a[0]+282,y1:a[1]+14,x2:b[0],y2:b[1]+14,stroke:'#b0c1bb','stroke-width':1},graph);
-  }
-  for (const [id,[x,y]] of positions) {
-    const node=byId.get(id);
-    const g=svg('g',{role:'button',tabindex:0,'aria-label':(labels[node.type]||'')+' '+node.label},graph);
-    svg('rect',{x,y,width:282,height:29,rx:5,fill:colors[node.type]||'#eee',stroke:id===selected?'#214b45':'#bac8c3'},g);
-    svg('title',{},g).textContent=node.label;
-    const caption=(labels[node.type]||node.type)+' · '+node.label;
-    const text=svg('text',{x:x+8,y:y+19},g);
-    text.textContent=caption;
-    if (text.getComputedTextLength()>265) {
-      let low=0, high=caption.length;
-      while (high-low>1) {
-        const mid=(low+high)>>1; text.textContent=caption.slice(0,mid)+'…';
-        if (text.getComputedTextLength()>265) high=mid; else low=mid;
-      }
-      text.textContent=caption.slice(0,low)+'…';
-    }
-    g.onclick=()=>inspect(node);
-    g.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();inspect(node)}};
-  }
-  const count=document.getElementById('count');
-  count.textContent=positions.size+' 个节点'+(data.truncated?' · 仅展示本次导出范围':'');
+function search() {
+  const results = by('results');
+  results.replaceChildren();
+  const query = field.value.trim().toLocaleLowerCase();
+  matches = query ? data.nodes.filter(node => caption(node).toLocaleLowerCase().includes(query)).slice(0,8) : [];
+  by('find').disabled = !matches.length;
+  if (query && !matches.length) text('span','本次导出中没有匹配节点。',results,'label');
+  for (const node of matches) button(caption(node),results,()=>inspect(node.id));
 }
-function clearSelection(){selected=null;detail.textContent='点击节点查看关联来源与证据。';draw()}
-field.oninput=clearSelection;
-document.getElementById('reset').onclick=()=>{field.value='';clearSelection()};
-draw();
+function target(event) {
+  const rect = graph.getBoundingClientRect();
+  const x = event.clientX-rect.left, y = event.clientY-rect.top;
+  let closest = null, distance = 12;
+  for (const point of list) {
+    const delta = Math.hypot(point.x*camera.zoom+camera.x-x,point.y*camera.zoom+camera.y-y);
+    if (delta < distance) {distance = delta;closest = point.node.id;}
+  }
+  return closest;
+}
+graph.addEventListener('pointerdown',event => {
+  if (event.button !== 0) return;
+  graph.setPointerCapture(event.pointerId);
+  pointer = {x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY};
+});
+graph.addEventListener('pointermove',event => {
+  const {clientX:x,clientY:y} = event;
+  if (pointer) {
+    camera.x += x-pointer.x;
+    camera.y += y-pointer.y;
+    Object.assign(pointer,{x,y});
+  } else {
+    const next = target(event);
+    if (next === hover) return;
+    hover = next;
+  }
+  schedule();
+});
+graph.addEventListener('pointerup',event => {
+  const previous = pointer;
+  pointer = null;
+  if (previous && Math.hypot(previous.startX-event.clientX,previous.startY-event.clientY)<5) inspect(target(event),false);
+});
+graph.addEventListener('pointercancel',()=>{pointer=null});
+graph.addEventListener('pointerleave',()=>{hover=null;schedule()});
+graph.addEventListener('wheel',event => {
+  event.preventDefault();
+  const rec = graph.getBoundingClientRect();
+  zoomAt(Math.exp(clamp(-event.deltaY,-200,200)*.0035),event.clientX-rec.left,event.clientY-rec.top);
+},{passive:false});
+graph.addEventListener('keydown',event => {
+  const vector = {ArrowLeft:[30,0],ArrowRight:[-30,0],ArrowUp:[0,30],ArrowDown:[0,-30]}[event.key];
+  if (vector) {
+    event.preventDefault();
+    camera.x += vector[0];
+    camera.y += vector[1];
+    schedule();
+  }
+  if (event.key === 'Home') {event.preventDefault();fit();}
+  if (event.key === '+' || event.key === '=') zoomAt(1.25);
+  if (event.key === '-') zoomAt(.8);
+  if (event.key === 'Escape') inspect(null,false);
+});
+function setHops(depth) {
+  hops = depth;
+  by('one').setAttribute('aria-pressed',String(depth===1));
+  by('two').setAttribute('aria-pressed',String(depth===2));
+  inspect(selected,false);
+}
+by('fit').onclick = fit;
+by('out').onclick = () => zoomAt(.8);
+by('in').onclick = () => zoomAt(1.25);
+by('one').onclick = () => setHops(1);
+by('two').onclick = () => setHops(2);
+by('reset').onclick = () => {field.value='';search();inspect(null,false);};
+by('search').onsubmit = event => {event.preventDefault();if(matches.length) inspect(matches[0].id);};
+by('minimap').onclick = event => {
+  const rect = mini.getBoundingClientRect();
+  const at = mapFrame(rect.width,rect.height);
+  if (event.detail===0) center({x:bounds.left+width/2,y:bounds.top+height/2});
+  else center({x:(event.clientX-rect.left-at.x)/at.scale,y:(event.clientY-rect.top-at.y)/at.scale});
+};
+field.oninput = search;
+by('count').textContent = data.nodes.length+' 个节点 · '+data.edges.length+' 条关联'+(data.truncated?' · 仅展示本次导出范围':'');
+new ResizeObserver(fit).observe(stage);
+reduced.addEventListener('change',labelPaint);
+search();
+labelPaint();
+fit();
 </script>
 </html>

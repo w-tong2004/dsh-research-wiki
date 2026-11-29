@@ -31,6 +31,20 @@ class StorageIndexTest(unittest.TestCase):
                            [{"problem": problem, "method": method, "claim": summary, "evidence": part["content"]}])
         library.finalize(self.db, sid, part["digest"])
 
+    def test_graph_overview_covers_published_sources_outside_evidence_limit(self):
+        for sid in ("a", "b", "c"):
+            self.stage(sid, "Paper " + sid, "Original experiment " + sid)
+            self.publish(sid, "Same research question", "Method " + sid, "Experiment summary")
+        self.stage("pending", "Pending source", "Pending original")
+
+        overview = library.graph(self.db, limit=1, overview=True)
+        self.assertEqual((overview["source_count"], overview["total_sources"]), (3, 3))
+        self.assertFalse(overview["truncated"])
+        self.assertEqual({n["source_id"] for n in overview["nodes"] if n["type"] == "source"}, {"a", "b", "c"})
+        self.assertTrue(all("evidence" not in node for node in overview["nodes"]))
+        self.assertEqual(len([edge for edge in overview["edges"] if edge["support_count"] == 1]), 3)
+        self.assertTrue(library.graph(self.db, limit=1)["truncated"])
+
     def test_version_zero_migration_backfills_published_and_raw_indexes(self):
         old = "🙂这是蒸馏方法。"
         digest = hashlib.sha256(old.encode()).hexdigest()

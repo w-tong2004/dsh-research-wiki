@@ -92,6 +92,10 @@ test('the native browser reads the local library and exposes paper discovery', a
     const fromChat = await tool('discover', { query: 'Recovery', limit: 2, build: false })
     assert.equal(fromChat.papers[0].digest, hit.digest)
     assert.equal((await request('remove', { source_id: 'A' })).ok, false)
+    const overview = await request('graph', { overview: true, limit: 1 })
+    assert.equal(overview.ok, true)
+    assert.equal(overview.value.total_sources, 1)
+    assert.ok(overview.value.nodes.some(node => node.type === 'source' && node.source_id === 'A'))
     assert.equal((await request('graph', { output_path: join(folder, 'should-not-exist.html') })).ok, false)
     assert.equal((await request('status', {})).value.counts.ready, 1)
   } finally {

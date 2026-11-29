@@ -2,11 +2,11 @@
 
 在 Codex 左侧固定「研究经验库」，可以直接浏览已有资料、搜索标题和原文、查看证据与关系图。需要添加、修改或删除资料时，在 Codex 对话里说明要操作的来源。
 
-## 安装 0.7.0
+## 安装 0.8.0
 
 准备支持本地插件的 Codex CLI、支持 MCP Apps 的 Codex 桌面版、Node.js 22+ 和 Python 3.10+。如果已有符合要求的 DSH 配套 Python，插件会优先复用。
 
-1. 下载并解压整个 ZIP。选一个之后仍可访问的目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。[下载 Codex 0.7.0](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.7.0/research-wiki-codex-0.7.0.zip)
+1. 下载并解压整个 ZIP。选一个之后仍可访问的目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。[下载 Codex 0.8.0](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.8.0/research-wiki-codex-0.8.0.zip)
 2. 在含有 `.agents` 的外层目录打开 PowerShell，运行下面两行。
 3. 重新打开 Codex 桌面版，从左侧固定入口。
 
@@ -15,7 +15,7 @@ codex plugin marketplace add (Get-Location).Path
 codex plugin add research-wiki@research-wiki-local
 ```
 
-**从 0.6.1 或更早的版本升级。** 如果把新版解压到另一个目录，先执行 `codex plugin marketplace remove research-wiki-local`，然后在新的外层目录运行上面两行。这个命令移除 Codex 对旧安装目录的引用，已有资料继续保存在共用 SQLite 文件中。
+**从旧版升级。** 如果把新版解压到另一个目录，先执行 `codex plugin marketplace remove research-wiki-local`，然后在新的外层目录运行上面两行。这个命令移除 Codex 对旧安装目录的引用，已有资料继续保存在共用 SQLite 文件中。
 
 ## 固定到左侧并打开资料
 
@@ -29,13 +29,13 @@ codex plugin add research-wiki@research-wiki-local
 
 打开左侧 **研究经验库 → 任务**。这里显示共用库已保存的待提炼数量、失败数量、索引覆盖和论文分歧扫描进度。点「刷新」读取最新记录。
 
-要继续处理，展开对应的对话指令，复制到可写对话发出。Codex 在对话里继续提炼、重试一份资料、建立下一批索引，或核对分歧。需要启动或暂停后台任务时，可以打开 DSH 的「任务」页。
+要继续处理，点相应的任务按钮。宿主允许面板发消息时可以直接发到当前可写对话。全局页和本机浏览页可复制指令。需要启动或暂停后台任务时，可以打开 DSH 的「任务」页。
 
 分歧扫描通过 `wiki_jobs.scan_next` 每次领取一篇未扫论文及其候选证据。对话核对每对证据和实验条件后，用 `wiki_jobs.scan_commit` 提交该篇结果和进度。工具会核对论文版本，已提交的进度由三个客户端共用，下次从剩下的论文继续。候选分歧可在「研究分歧」中进一步核对。
 
 ## 共用已有资料库
 
-同一 Windows 账户下，Codex、DeepSeek Harness（DSH）与 Antigravity 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。如果 DSH 设了自定义路径，让 Codex 的 MCP 服务使用同一个绝对文件路径。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.7.0/docs/shared-library.md)
+同一 Windows 账户下，Codex、DeepSeek Harness（DSH）与 Antigravity 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。如果 DSH 设了自定义路径，让 Codex 的 MCP 服务使用同一个绝对文件路径。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/docs/shared-library.md)
 
 ## 常见问题
 

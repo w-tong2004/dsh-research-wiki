@@ -3,27 +3,29 @@ window.__ModuleLoader__.load({
   id: "dsh-research-wiki",
   factory(require) {
     'use strict'
+    const clientModules = {}
+clientModules.style = (() => {
 const wikiStyles = `
 .rw-view {
-  --rw-paper: var(--color-background, Canvas);
-  --rw-ink: var(--color-foreground, CanvasText);
-  --rw-muted: color-mix(in srgb, var(--rw-ink) 65%, var(--rw-paper));
-  --rw-line: color-mix(in srgb, var(--rw-ink) 17%, var(--rw-paper));
-  --rw-wash: color-mix(in srgb, var(--rw-ink) 4%, var(--rw-paper));
+  --rw-paper: var(--color-background-primary, var(--color-background, Canvas));
+  --rw-ink: var(--color-text-primary, var(--color-foreground, CanvasText));
+  --rw-muted: var(--color-text-secondary, color-mix(in srgb, var(--rw-ink) 67%, var(--rw-paper)));
+  --rw-line: var(--color-border-primary, color-mix(in srgb, var(--rw-ink) 16%, var(--rw-paper)));
+  --rw-wash: var(--color-background-secondary, color-mix(in srgb, var(--rw-ink) 4%, var(--rw-paper)));
+  --rw-tint: color-mix(in srgb, var(--rw-accent) 9%, var(--rw-paper));
   --rw-accent: light-dark(#176356, #8bd4c4);
   width: 100%; height: 100%; min-height: 0; min-width: 0; overflow: auto;
   color: var(--rw-ink); background: var(--rw-paper);
-  font: 14px/1.65 Inter, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font: 14px/1.65 var(--font-sans, "Instrument Sans", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   overflow-wrap: anywhere; text-align: left; container-type: inline-size;
 }
 .rw-view *, .rw-view *::before, .rw-view *::after {box-sizing: border-box}
 .rw-view h1, .rw-view h2, .rw-view h3, .rw-view h4, .rw-view p, .rw-view blockquote, .rw-view dl, .rw-view dd {margin: 0}
-.rw-view button, .rw-view input, .rw-view select {font: inherit; color: inherit}
+.rw-view button, .rw-view input, .rw-view select, .rw-view textarea {font: inherit; color: inherit}
 .rw-view button {cursor: pointer}
 .rw-view button:disabled {cursor: default; opacity: .45}
-.rw-view :where(button,input,select):focus-visible {outline: 2px solid var(--rw-accent); outline-offset: 3px}
-.rw-wrap {width: min(1080px, 100%); margin: 0 auto; padding: clamp(18px, 4.8cqw, 54px) clamp(16px, 5cqw, 58px) 64px}
-.rw-header, .rw-brand, .rw-heading, .rw-search, .rw-tabs, .rw-counts, .rw-article-head, .rw-chips, .rw-pages, .rw-inline-form, .rw-node-select {
+.rw-view :where(button,input,select,textarea,[role="separator"]):focus-visible {outline: 2px solid var(--rw-accent); outline-offset: -2px}
+.rw-header, .rw-brand, .rw-heading, .rw-search, .rw-tabs, .rw-counts, .rw-article-head, .rw-chips, .rw-pages {
   display: flex; align-items: center; gap: 12px;
 }
 .rw-header {justify-content: space-between; flex-wrap: wrap; gap: 18px}
@@ -37,7 +39,7 @@ const wikiStyles = `
 .rw-search input {width: clamp(145px, 27cqw, 265px)}
 .rw-view input::placeholder {color: var(--rw-muted)}
 .rw-btn, .rw-chip {background: var(--rw-paper); border: 1px solid var(--rw-line); border-radius: 7px; padding: 6px 12px; line-height: 1.55}
-.rw-btn:hover:not(:disabled), .rw-chip:hover, .rw-neighbor:hover, .rw-row:hover {background: var(--rw-wash)}
+.rw-btn:hover:not(:disabled), .rw-chip:hover, .rw-row:hover {background: var(--rw-wash)}
 .rw-tabs {border-bottom: 1px solid var(--rw-line); gap: 24px; margin-top: 20px}
 .rw-tab {position: relative; padding: 9px 0 11px; border: 0; background: none; color: var(--rw-muted)!important}
 .rw-tab[aria-current] {color: var(--rw-ink)!important; font-weight: 630}
@@ -86,48 +88,108 @@ const wikiStyles = `
 .rw-evidence summary {cursor: pointer}
 .rw-chip {font-size: 12px!important; text-align: left; padding: 4px 9px; border-radius: 5px}
 .rw-view progress {width: min(100%,440px); display: block; accent-color: var(--rw-accent); margin: 12px 0 20px}
-.rw-conditions > div {display: grid; grid-template-columns: minmax(76px, 18%) 1fr; gap: 12px; border-block-start: 1px solid var(--rw-line); padding: 7px 0}
-.rw-conditions dt {color: var(--rw-muted)}
-.rw-reference {padding-top: 10px}
-.rw-inline-form {margin-bottom: 16px; gap: 7px}
-.rw-inline-form input {width: min(340px, 66%)}
-.rw-node-select {font-size: 12px; color: var(--rw-muted); flex-wrap: wrap}
-.rw-node-select select {max-width: 85%; color: var(--rw-ink)}
-.rw-graph {display: grid; grid-template-columns: minmax(110px, .82fr) minmax(130px,1.3fr); align-items: center; gap: 28px; padding: 18px 0}
-.rw-origin {border: 1px solid var(--rw-accent); border-radius: 9px; padding: 13px; background: color-mix(in srgb, var(--rw-accent) 6%, var(--rw-paper)); position: relative}
-.rw-origin::after {content:''; position:absolute; width:14px; height:1px; left:100%; top:50%; background:var(--rw-line)}
-.rw-origin h3 {font-size: 16px; margin: 3px 0 7px}
-.rw-neighbors {position:relative; display:grid; gap:5px}
-.rw-neighbors::before {content:''; position:absolute; left:-14px; top:0; bottom:0; border-left:1px solid var(--rw-line)}
-.rw-neighbor {position: relative; width:100%; display:grid; grid-template-columns: minmax(30px,auto) 1fr auto; gap:8px; text-align:left; align-items:baseline; border:1px solid var(--rw-line); background:var(--rw-paper); padding:6px 9px; border-radius:6px}
-.rw-neighbor::before {content:''; width:14px; height:1px; position:absolute; right:100%; top:50%; background:var(--rw-line)}
-.rw-graph-mode {display:flex; gap:6px; margin:6px 0 12px}
-.rw-graph-mode [aria-pressed="true"] {border-color:var(--rw-accent); color:var(--rw-accent)}
-.rw-compact-graph {display:grid; grid-template-columns:minmax(86px,.8fr) minmax(22px,.23fr) minmax(130px,1.25fr); align-items:center; margin:16px 0}
-.rw-compact-graph .rw-origin {grid-area:1/1}
-.rw-compact-graph .rw-origin::after, .rw-compact-node .rw-neighbor::before {display:none}
-.rw-branches {grid-area:1/2; width:100%; height:100%; fill:none; stroke:var(--rw-accent); opacity:.65; overflow:visible}
-.rw-compact-neighbors {grid-area:1/3; display:grid; grid-auto-rows:64px; align-items:center}
-.rw-compact-node {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; border:1px solid var(--rw-line); border-radius:6px; background:var(--rw-paper)}
-.rw-compact-node .rw-neighbor {padding:5px 6px; grid-template-columns:minmax(0,1fr); gap:0; border:0}
-.rw-compact-node .rw-neighbor span:nth-child(2) {line-height:1.25; font-size:13px; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2}
-.rw-compact-node .rw-neighbor span:last-child {display:none}
-.rw-count-link {color:var(--rw-accent)!important; border:0; border-inline-start:1px solid var(--rw-line); background:transparent; font-size:12px!important; padding:3px 6px}
-.rw-count-link[aria-expanded="true"] {text-decoration:underline}
 @container (max-width: 540px) {
-  .rw-wrap {padding: 20px 15px 44px}
-  .rw-header {gap:12px}
-  .rw-search {width:100%}
-  .rw-search input {flex:1; width:auto}
-  .rw-tabs {flex-wrap: wrap; column-gap: 18px; row-gap: 2px}
   .rw-row {grid-template-columns: 28px minmax(0,1fr) auto 7px; gap:7px; padding-inline:0}
-  .rw-node-select select {width:100%; max-width:100%}
-  .rw-graph {gap:18px; grid-template-columns:minmax(92px,.75fr) minmax(105px,1.25fr)}
-  .rw-origin::after, .rw-neighbor::before {width:9px}
-  .rw-neighbors::before {left:-9px}
-  .rw-origin {padding:8px}
+}
+/* Workbench layout. The host owns the viewport, each pane owns its scroll. */
+.rw-view {position:relative; display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden}
+.rw-view > .rw-header {gap:10px 18px; min-width:0; padding:12px clamp(14px,2cqw,30px); border-bottom:1px solid var(--rw-line)}
+.rw-brand {gap:10px; flex:0 1 auto}
+.rw-brand h1 {font-size:clamp(19px,2.4cqw,24px); line-height:1.3; font-weight:700}
+.rw-mark {width:18px;height:23px;border-left-width:4px}
+.rw-mark::after,.rw-mark::before {left:2px;width:7px}
+.rw-mark::before {top:6px}
+.rw-mark::after {top:10px}
+.rw-toolbar-search {display:flex;align-items:center;gap:8px;flex:0 1 420px;min-width:0}
+.rw-toolbar-search .rw-search {flex:1;min-width:0}
+.rw-toolbar-search .rw-search input {width:100%;min-width:0}
+.rw-toolbar-search .rw-search button {white-space:nowrap}
+.rw-shortcut {flex:none;padding:4px 7px;color:var(--rw-muted)!important;background:var(--rw-wash);border:1px solid var(--rw-line);border-radius:5px;line-height:1.35}
+.rw-shortcut kbd {font:11px/1.4 var(--font-mono, monospace)}
+.rw-nav-toggle {font-size:0!important;border:0;background:transparent;padding:3px;color:var(--rw-muted)!important}
+.rw-nav-toggle::before {content:'';display:block;width:18px;height:14px;border:1.5px solid currentColor;border-radius:3px;background:linear-gradient(to right,transparent 30%,currentColor 30% 39%,transparent 39%)}
+.rw-workspace {display:grid;grid-template-columns:clamp(145px, 16cqw, 186px) minmax(0,1fr);min-width:0;min-height:0}
+.rw-view[data-collapsed="true"] .rw-workspace {grid-template-columns:48px minmax(0,1fr)}
+.rw-view[data-collapsed="true"] .rw-tab > span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.rw-view[data-collapsed="true"] .rw-tab {justify-content:center;padding-inline:4px}
+.rw-view .rw-tabs {display:flex;flex-direction:column;align-items:stretch;border:0;border-inline-end:1px solid var(--rw-line);background:var(--rw-wash);padding:14px 8px;margin:0;gap:3px;overflow:auto}
+.rw-tab {display:flex;align-items:center;text-align:left;gap:8px;min-width:0;padding:8px 9px;border-radius:6px;white-space:normal}
+.rw-tab:hover {background:var(--rw-paper)}
+.rw-tab[aria-current] {color:var(--rw-accent)!important;background:var(--rw-tint);font-weight:670}
+.rw-tab[aria-current]::after {inset:8px auto 8px 0;width:2px;height:auto}
+.rw-nav-icon {flex:none}
+.rw-content {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0}
+.rw-content[data-split="true"] {grid-template-columns:minmax(0,1fr) 7px minmax(0,var(--rw-inspector-width))}
+.rw-content .rw-pane {min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+.rw-pane .rw-main {width:min(100%,1350px);margin:0 auto;padding:22px clamp(14px,2.5cqw,35px) 42px}
+.rw-pane .rw-main[data-screen="passage"],.rw-pane .rw-main[data-screen="graph"],.rw-pane .rw-main[data-screen="paths"] {width:100%}
+.rw-master {border-inline-end:1px solid var(--rw-line);background:var(--rw-paper)}
+.rw-master .rw-main,.rw-inspector .rw-main {padding-inline:clamp(12px,1.6cqw,24px)}
+.rw-master-title {font-size:17px;margin-bottom:12px!important}
+.rw-master .rw-row {grid-template-columns:minmax(0,1fr) auto;padding-inline:6px}
+.rw-master .rw-type,.rw-master .rw-arrow {display:none}
+.rw-resize {cursor:col-resize;touch-action:none;min-width:0;background:var(--rw-wash);position:relative}
+.rw-resize::before {content:'';position:absolute;inset:calc(50% - 60px) 2px;background:var(--rw-line);border-radius:3px}
+.rw-resize:where(:hover,:focus-visible)::before {background:var(--rw-accent)}
+.rw-heading {align-items:flex-start}
+.rw-heading h2 {font-size:clamp(18px,2.1cqw,24px)}
+.rw-crumbs {display:flex;flex-wrap:wrap;gap:2px 6px;align-items:baseline;font-size:12px;color:var(--rw-muted);margin-bottom:10px}
+.rw-crumbs > * {min-width:0}
+.rw-crumbs > span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.rw-crumbs .rw-back {margin:0 4px 0 0}
+.rw-filters {display:grid;gap:7px;padding:11px;margin-bottom:14px;border:1px solid var(--rw-line);border-radius:8px;background:var(--rw-wash)}
+.rw-filter-group,.rw-filter-head,.rw-chat-action,.rw-evidence-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rw-filter-group [aria-pressed="true"],.rw-palette-modes [aria-pressed="true"] {border-color:var(--rw-accent);color:var(--rw-accent);background:var(--rw-tint)}
+.rw-filter-head input {flex:1 1 120px;font-size:12px;padding:4px 8px}
+.rw-filter-head select {flex:none;font-size:12px;padding:4px 7px;max-width:100%}
+.rw-row[aria-current="true"] {background:var(--rw-tint);box-shadow:inset 2px 0 0 var(--rw-accent)}
+.rw-chat-action {margin:7px 0}
+.rw-chat-action details {margin:0}
+.rw-chat-action details[open] {flex:1 1 100%}
+.rw-overlay {position:absolute;z-index:20;inset:0;background:color-mix(in srgb,var(--rw-ink) 20%,transparent);padding:clamp(12px,5cqw,64px) 12px;display:grid;place-items:start center}
+.rw-palette {display:grid;gap:10px;width:min(100%,560px);max-height:calc(100% - 6px);overflow:auto;background:var(--rw-paper);border:1px solid var(--rw-line);border-radius:12px;box-shadow:0 10px 40px color-mix(in srgb,var(--rw-ink) 22%,transparent);padding:14px}
+.rw-palette header {display:flex;align-items:center;justify-content:space-between}
+.rw-palette h3 {font-size:16px}
+.rw-palette textarea {width:100%;min-height:130px;resize:vertical;padding:10px;border:1px solid var(--rw-line);border-radius:7px;background:var(--rw-wash)}
+.rw-palette-modes,.rw-palette-results {display:flex;gap:5px;flex-wrap:wrap}
+.rw-palette-results {flex-direction:column}
+.rw-palette-results button {border:0;border-radius:6px;background:transparent;text-align:left;padding:7px 8px}
+.rw-palette-results [data-highlight="true"] {background:var(--rw-tint)}
+.rw-palette footer {font-size:11px;color:var(--rw-muted)}
+.rw-toast {position:absolute;z-index:21;inset:auto 18px 18px auto;max-width:calc(100% - 36px);padding:8px 12px;background:var(--rw-paper);color:var(--rw-accent);border:1px solid var(--rw-line);border-radius:8px;box-shadow:0 8px 28px #0002}
+.rw-skeleton {display:grid;gap:8px}
+.rw-skeleton > div {display:grid;gap:7px;border:1px solid var(--rw-line);padding:13px;border-radius:8px}
+.rw-skeleton > div > span {display:block;height:9px;width:62%;border-radius:4px;background:var(--rw-wash)}
+.rw-skeleton > div > span + span {width:88%;height:7px}
+.rw-skeleton[data-shape="difference"] > div,.rw-skeleton[data-shape="page"] > div {padding-block:22px}
+.rw-sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@container (max-width: 940px) {
+  .rw-content[data-split="true"] {grid-template-columns:minmax(0,1fr)}
+  .rw-content[data-split="true"] :is(.rw-master,.rw-resize) {display:none}
+  .rw-inspector {border-inline-start:2px solid var(--rw-tint);animation:rw-inspector-in 180ms ease-out}
+}
+@keyframes rw-inspector-in { from {transform:translateX(12px);opacity:.75} to {transform:translateX(0);opacity:1} }
+@media (prefers-reduced-motion:reduce) {.rw-inspector {animation:none}}
+@container (max-width: 680px) {
+  .rw-view > .rw-header {padding:9px 12px}
+  .rw-workspace,.rw-view[data-collapsed="true"] .rw-workspace {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .rw-view .rw-tabs {flex-direction:row;gap:3px;overflow-x:auto;overflow-y:hidden;white-space:nowrap;border:0;border-block-end:1px solid var(--rw-line);padding:4px 7px}
+  .rw-tab {flex:none;font-size:12px!important;white-space:nowrap;gap:4px;padding:6px}
+  .rw-tab[aria-current]::after {inset:auto 5px 0;height:2px;width:auto}
+  .rw-tab .rw-nav-icon {width:16px;height:16px}
+  .rw-view[data-collapsed="true"] .rw-tab {padding-inline:8px}
+  .rw-toolbar-search {flex:1 1 200px}
+  .rw-shortcut {padding-inline:4px}
+  .rw-pane .rw-main {padding:13px 12px 28px}
+}
+@container (max-width: 380px) {
+  .rw-view > .rw-header {gap:6px}
+  .rw-toolbar-search {flex-basis:100%}
 }
 `
+return {wikiStyles}
+})()
+clientModules.graph = (() => {
 // Project each evidence entry independently. Two labels used in different
 // entries from the same paper do not imply a relationship with each other.
 function compactGraph(data) {
@@ -158,14 +220,1270 @@ function compactGraph(data) {
   return { nodes: data.nodes.filter(n => visible.has(n.type)), edges: [...edges.values()] }
 }
 
+const graphTypes = {
+  source: '来源', entry: '证据', problem: '研究问题', method: '方法', claim: '发现',
+  gap: '研究空白', disagreement: '分歧', community: '社区', domain: '领域', experience: '经验', exemplar: '范例',
+}
+const graphColors = {
+  source: ['#265d9a', '#8ebefd'], entry: ['#566b76', '#a6c0cb'], problem: ['#215f59', '#68cdbc'],
+  method: ['#704aa1', '#c5a2f3'], claim: ['#965322', '#e4a26c'], gap: ['#a24455', '#f0a2b0'],
+  disagreement: ['#a64f1e', '#ffad78'], community: ['#64528f', '#baa1ec'], domain: ['#5d6b32', '#bad47c'],
+}
+const graphStates = {
+  supported:'引文支持', unreviewed:'待复核', contradicted:'引文相反', insufficient:'证据不足',
+  candidate:'待核对', different_conditions:'实验条件不同', comparable_opposite:'可比且方向相反',
+  insufficient_evidence:'证据不足', needs_review:'来源已变，需要复核',
+}
+const graphGoldenAngle = Math.PI * (3 - Math.sqrt(5))
+const graphNumber = new Intl.NumberFormat('zh-CN')
+const clampGraph = (value, min, max) => Math.max(min, Math.min(max, value))
 
+function graphNeighbors(nodes, edges) {
+  const neighbors = new Map(nodes.map(node => [node.id, new Set()]))
+  for (const { source, target } of edges) {
+    if (source === target || !neighbors.has(source) || !neighbors.has(target)) continue
+    neighbors.get(source).add(target)
+    neighbors.get(target).add(source)
+  }
+  return neighbors
+}
+
+function graphDistances(neighbors, from, hops) {
+  const steps = new Map()
+  if (!from) return steps
+  steps.set(from, 0)
+  for (const [id, distance] of steps) {
+    if (distance >= hops) continue
+    for (const next of neighbors.get(id) ?? []) {
+      if (!steps.has(next)) steps.set(next, distance + 1)
+    }
+  }
+  return steps
+}
+
+function graphBounds(points) {
+  if (!points.length) return { left: -1, top: -1, width: 2, height: 2 }
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+  for (const { x, y } of points) {
+    left = Math.min(left, x - 18)
+    top = Math.min(top, y - 18)
+    right = Math.max(right, x + 18)
+    bottom = Math.max(bottom, y + 18)
+  }
+  return { left, top, width: right - left, height: bottom - top }
+}
+
+// Seed clusters around actual source nodes, then relax springs and local repulsion.
+// The grid avoids an all-pairs force pass when hundreds of findings are displayed.
+function layoutGraph(nodes, edges) {
+  const neighbors = graphNeighbors(nodes, edges)
+  const roots = nodes.filter(node => node.type === 'source')
+  const anchor = new Map(roots.map(node => [node.id, node.id]))
+  for (const [id, source] of anchor) {
+    for (const next of neighbors.get(id) ?? []) {
+      if (!anchor.has(next)) anchor.set(next, source)
+    }
+  }
+  const groups = new Map(roots.map(node => [node.id, []]))
+  for (const node of nodes) {
+    const key = anchor.get(node.id) ?? ''
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(node)
+  }
+  const width = Math.ceil(Math.sqrt(groups.size))
+  const spacing = Math.max(116, 53 + 19 * Math.sqrt(Math.max(1, ...[...groups.values()].map(items => items.length))))
+  const points = []
+  let group = 0
+  for (const [source, items] of groups) {
+    const x0 = (group % width - (width - 1) / 2) * spacing
+    const y0 = (Math.floor(group / width) - (width - 1) / 2) * spacing
+    group++
+    let index = 0
+    for (const node of items) {
+      if (node.id === source) {
+        points.push({ node, x: x0, y: y0, x0, y0 })
+        continue
+      }
+      const position = ++index
+      const angle = position * graphGoldenAngle
+      const radius = 15 + Math.sqrt(position) * 10
+      points.push({ node, x: x0 + Math.cos(angle) * radius, y: y0 + Math.sin(angle) * radius, x0, y0 })
+    }
+  }
+  const byId = new Map(points.map(point => [point.node.id, point]))
+  const links = edges.flatMap(edge => {
+    const from = byId.get(edge.source), to = byId.get(edge.target)
+    return from && to && from !== to ? [{ from, to, edge }] : []
+  })
+  const cellSize = 37
+  for (let pass = 0; pass < 24; pass++) {
+    const grid = new Map()
+    for (const point of points) {
+      point.cx = Math.floor(point.x / cellSize)
+      point.cy = Math.floor(point.y / cellSize)
+      const key = point.cx + ':' + point.cy
+      if (!grid.has(key)) grid.set(key, [])
+      grid.get(key).push(point)
+      point.fx = (point.x0 - point.x) * .045
+      point.fy = (point.y0 - point.y) * .045
+    }
+    for (const point of points) {
+      for (let row = -1; row <= 1; row++) for (let col = -1; col <= 1; col++) {
+        for (const other of grid.get((point.cx + col) + ':' + (point.cy + row)) ?? []) {
+          if (point === other) continue
+          const dx = point.x - other.x, dy = point.y - other.y
+          const distance = Math.hypot(dx, dy)
+          if (distance < .01 || distance >= cellSize) continue
+          const push = (cellSize - distance) * .12 / distance
+          point.fx += dx * push
+          point.fy += dy * push
+        }
+      }
+    }
+    for (const { from, to } of links) {
+      const dx = to.x - from.x, dy = to.y - from.y
+      const distance = Math.hypot(dx, dy)
+      if (distance < .01) continue
+      const pull = clampGraph((distance - 43) * .034, -3, 3) / distance
+      from.fx += dx * pull
+      from.fy += dy * pull
+      to.fx -= dx * pull
+      to.fy -= dy * pull
+    }
+    for (const point of points) {
+      point.x += clampGraph(point.fx, -9, 9)
+      point.y += clampGraph(point.fy, -9, 9)
+    }
+  }
+  return { points, byId, links, neighbors, bounds: graphBounds(points) }
+}
+
+const graphStyles = `
+.rw-network {display:grid;gap:14px}
+.rw-network-tools {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rw-network-tools form {display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.rw-network-tools input {min-width:0;width:min(100%, 14rem);padding:6px 9px;border:1px solid var(--rw-line);background:var(--rw-paper);border-radius:6px}
+.rw-network-tools .rw-chip[aria-pressed=true] {background:var(--rw-accent);color:var(--rw-paper);border-color:var(--rw-accent)}
+.rw-network-main {display:grid;grid-template-columns:minmax(0,1fr) minmax(210px, 29%);gap:12px;align-items:start}
+.rw-network-stage {position:relative;height:clamp(320px, 53vh, 530px);overflow:hidden;border:1px solid var(--rw-line);border-radius:10px;background:radial-gradient(circle,var(--rw-line) 1px,transparent 1.5px) 0 0/18px 18px,var(--rw-paper)}
+.rw-network-canvas {display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-2px}
+.rw-network-canvas:active {cursor:grabbing}
+.rw-network-canvas:focus-visible {outline:2px solid var(--rw-accent)}
+.rw-network-minimap {position:absolute;bottom:10px;right:10px;display:block;width:126px;height:84px;padding:0;background:var(--rw-paper);border:1px solid var(--rw-line);border-radius:6px;overflow:hidden}
+.rw-network-minimap canvas {width:100%;height:100%;display:block}
+.rw-network-nav {position:absolute;left:10px;bottom:10px;display:flex;align-items:center;gap:4px;background:var(--rw-paper);padding:4px;border:1px solid var(--rw-line);border-radius:7px;white-space:nowrap}
+.rw-network-nav .rw-btn {padding:2px 7px;min-width:26px}
+.rw-network-inspector {display:grid;gap:10px;padding:13px;min-width:0;max-height:clamp(320px,53vh,530px);overflow:auto;border:1px solid var(--rw-line);border-radius:10px;background:var(--rw-wash)}
+.rw-network-inspector h3 {font-size:15px;line-height:1.35}
+.rw-network-inspector blockquote {font-size:13px;line-height:1.55;border-inline-start:2px solid var(--rw-accent);padding-inline-start:9px;white-space:pre-wrap}
+.rw-network-near,.rw-network-results,.rw-network-legend {display:flex;flex-wrap:wrap;gap:5px}
+.rw-network-near .rw-chip,.rw-network-results .rw-chip {max-width:100%;text-align:left;white-space:normal;line-height:1.35;overflow-wrap:anywhere}
+.rw-network-near .rw-chip {font-size:12px}
+.rw-network-legend {gap:11px;color:var(--rw-muted);font-size:12px}
+.rw-network-tag {display:inline-flex;align-items:center;gap:5px;color:var(--rw-muted);font-size:12px}
+.rw-network-dot {width:8px;height:8px;border-radius:50%;background:light-dark(var(--graph-light),var(--graph-dark));flex:none}
+.rw-path-graph {display:flex;align-items:center;gap:0;overflow:auto;list-style:none;margin:0;padding:12px;background:var(--rw-wash);border:1px solid var(--rw-line);border-radius:9px}
+.rw-path-graph li {display:flex;align-items:center;flex:none}
+.rw-path-card {display:grid;gap:7px;min-height:83px;width:174px;padding:8px 11px;border:1px solid var(--rw-line);border-radius:8px;background:var(--rw-paper);text-align:left;overflow-wrap:anywhere;font:inherit;color:inherit}
+.rw-path-card[aria-pressed=true] {border:2px solid var(--rw-accent);padding:7px 10px}
+.rw-path-card b {display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.42}
+.rw-path-connector {position:relative;width:68px;min-width:68px;text-align:center;color:var(--rw-muted);font-size:10px}
+.rw-path-connector::after {content:'⟶';display:block;color:var(--rw-accent);font-size:20px}
+@container (max-width: 740px) {
+  .rw-network-main {grid-template-columns:minmax(0,1fr)}
+  .rw-network-inspector {max-height:none}
+}
+@container (max-width: 420px) {
+  .rw-network-stage {height:350px}
+  .rw-network-minimap {width:90px;height:64px}
+  .rw-network-tools form {width:100%}
+  .rw-network-tools input {flex:1;width:0}
+}
+`
+
+function graphFit(layout, width, height) {
+  const box = layout.bounds
+  const zoom = clampGraph(Math.min((width - 38) / box.width, (height - 36) / box.height), .08, 2.6)
+  return { zoom, x: width / 2 - (box.left + box.width / 2) * zoom, y: height / 2 - (box.top + box.height / 2) * zoom }
+}
+
+function createGraphViews(React) {
+  const { createElement: h, useState, useEffect, useMemo, useRef } = React
+  const btn = (label, onClick, attrs = {}) => h('button', { className: 'rw-btn', type: 'button', onClick, ...attrs }, label)
+  const tag = node => {
+    const [light, dark] = graphColors[node.type] ?? graphColors.entry
+    return h('span', { className: 'rw-network-tag' }, h('i', { className: 'rw-network-dot', style: { '--graph-light': light, '--graph-dark': dark }, 'aria-hidden': true }), graphTypes[node.type] ?? node.type)
+  }
+  const caption = (node, byId) => node.type === 'entry' && node.source_id
+    ? [byId.get('source:' + node.source_id)?.label, node.label].filter(Boolean).join(' · ')
+    : node.label
+
+  function GraphCanvas({ layout, chosen, choose, focus, clear, hops }) {
+    const canvasRef = useRef(), mapRef = useRef(), stageRef = useRef(), pointer = useRef(), nextFrame = useRef()
+    const [size, setSize] = useState({ width: 1, height: 1 })
+    const [camera, move] = useState({ x: 0, y: 0, zoom: 1 })
+    const [hover, setHover] = useState(null)
+    const distances = useMemo(() => graphDistances(layout.neighbors, chosen, hops), [layout, chosen, hops])
+    const fit = () => move(graphFit(layout, size.width, size.height))
+    const center = (at, zoom = camera.zoom) => move({ zoom, x: size.width / 2 - at.x * zoom, y: size.height / 2 - at.y * zoom })
+    useEffect(() => {
+      const inner = stageRef.current
+      if (!inner) return
+      const observer = new ResizeObserver(([entry]) => {
+        const { width, height } = entry.contentRect
+        if (width > 1 && height > 1) setSize({ width, height })
+      })
+      observer.observe(inner)
+      return () => observer.disconnect()
+    }, [])
+    useEffect(() => {
+      fit()
+    }, [layout, size])
+    useEffect(() => {
+      const point = focus && layout.byId.get(focus.id)
+      if (point) center(point, Math.max(camera.zoom, .82))
+    }, [focus])
+    const zoomAt = (factor, x = size.width / 2, y = size.height / 2) => move(old => {
+      const zoom = clampGraph(old.zoom * factor, .08, 5)
+      const scale = zoom / old.zoom
+      return { zoom, x: x - (x - old.x) * scale, y: y - (y - old.y) * scale }
+    })
+    useEffect(() => {
+      const el = canvasRef.current
+      if (!el) return
+      const wheel = event => {
+        event.preventDefault()
+        const box = el.getBoundingClientRect()
+        zoomAt(Math.exp(clampGraph(-event.deltaY, -190, 190) * .0035), event.clientX - box.left, event.clientY - box.top)
+      }
+      el.addEventListener('wheel', wheel, { passive: false })
+      return () => el.removeEventListener('wheel', wheel)
+    }, [size])
+    useEffect(() => {
+      const stage = stageRef.current
+      const draw = () => {
+        const screen = canvasRef.current, overview = mapRef.current
+        if (!screen || !overview || !stage) return
+        const ratio = Math.min(2, globalThis.devicePixelRatio || 1)
+        const skin = getComputedStyle(stage)
+        const ink = skin.color || '#172b35'
+        const bg = skin.backgroundColor || '#fff'
+        const variant = skin.colorScheme.includes('dark') && !skin.colorScheme.includes('light') ||
+          (skin.colorScheme !== 'light' && globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches) ? 1 : 0
+        const color = node => (graphColors[node.type] ?? graphColors.entry)[variant]
+        const visible = (x, y) => x >= -160 && x <= size.width + 160 && y >= -25 && y <= size.height + 25
+        const setup = (target, width, height) => {
+          const pixelWidth = Math.max(1, Math.round(width * ratio)), pixelHeight = Math.max(1, Math.round(height * ratio))
+          if (target.width !== pixelWidth) target.width = pixelWidth
+          if (target.height !== pixelHeight) target.height = pixelHeight
+          const ctx = target.getContext('2d')
+          ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+          ctx.clearRect(0, 0, width, height)
+          return ctx
+        }
+        const ctx = setup(screen, size.width, size.height)
+        const { x, y, zoom } = camera
+        ctx.strokeStyle = ink
+        ctx.lineWidth = 1
+        for (const { from, to } of layout.links) {
+          const ax = from.x * zoom + x, ay = from.y * zoom + y
+          const bx = to.x * zoom + x, by = to.y * zoom + y
+          if (!visible(ax, ay) && !visible(bx, by)) continue
+          ctx.globalAlpha = !chosen ? .24 : distances.has(from.node.id) && distances.has(to.node.id) ? .62 : .075
+          ctx.beginPath()
+          ctx.moveTo(ax, ay)
+          ctx.lineTo(bx, by)
+          ctx.stroke()
+        }
+        ctx.font = '12px ' + (skin.fontFamily || 'system-ui')
+        for (const point of layout.points) {
+          const { node } = point
+          const px = point.x * zoom + x, py = point.y * zoom + y
+          if (!visible(px, py)) continue
+          const active = [chosen, hover].includes(node.id)
+          const close = distances.has(node.id)
+          const radius = active ? 8 : node.type === 'source' ? 6 : close ? 5 : 4
+          ctx.globalAlpha = !chosen || active || close ? 1 : .24
+          ctx.fillStyle = color(node)
+          ctx.beginPath()
+          ctx.arc(px, py, radius, 0, 2 * Math.PI)
+          ctx.fill()
+          if (active) {
+            ctx.strokeStyle = color(node)
+            ctx.lineWidth = 1.5
+            ctx.beginPath()
+            ctx.arc(px, py, radius + 4, 0, 2 * Math.PI)
+            ctx.stroke()
+          }
+          if (active || (zoom > .74 && (!chosen || close) && node.type !== 'entry' && (node.type === 'source' || zoom > 1.3))) {
+            const visibleLabel = Array.from(node.label ?? '')
+            const text = visibleLabel.length > 29 ? visibleLabel.slice(0, 28).join('') + '…' : node.label
+            ctx.lineWidth = 3
+            ctx.strokeStyle = bg
+            ctx.strokeText(text ?? '', px + radius + 5, py + 4)
+            ctx.fillStyle = ink
+            ctx.fillText(text ?? '', px + radius + 5, py + 4)
+          }
+        }
+        const mw = overview.clientWidth || 126, mh = overview.clientHeight || 84
+        const mini = setup(overview, mw, mh)
+        const scale = Math.min((mw - 10) / layout.bounds.width, (mh - 10) / layout.bounds.height)
+        const mx = (mw - layout.bounds.width * scale) / 2 - layout.bounds.left * scale
+        const my = (mh - layout.bounds.height * scale) / 2 - layout.bounds.top * scale
+        for (const point of layout.points) {
+          mini.fillStyle = color(point.node)
+          mini.globalAlpha = point.node.id === chosen ? 1 : .52
+          mini.fillRect(mx + point.x * scale - 1, my + point.y * scale - 1, 2, 2)
+        }
+        mini.globalAlpha = 1
+        mini.strokeStyle = graphColors.problem[variant]
+        mini.lineWidth = 1
+        mini.strokeRect(mx - x * scale / zoom, my - y * scale / zoom, size.width * scale / zoom, size.height * scale / zoom)
+      }
+      nextFrame.current = requestAnimationFrame(draw)
+      return () => cancelAnimationFrame(nextFrame.current)
+    }, [layout, size, camera, distances, chosen, hover])
+    const locate = event => {
+      const box = event.currentTarget.getBoundingClientRect()
+      const x = event.clientX - box.left, y = event.clientY - box.top
+      let best = null, distance = 13
+      for (const point of layout.points) {
+        const delta = Math.hypot(x - (point.x * camera.zoom + camera.x), y - (point.y * camera.zoom + camera.y))
+        if (delta < distance) {
+          distance = delta
+          best = point.node.id
+        }
+      }
+      return best
+    }
+    return h('div', { className: 'rw-network-stage', ref: stageRef },
+      h('canvas', {
+        ref: canvasRef, className: 'rw-network-canvas', tabIndex: 0, role: 'img',
+        'aria-label': '关系图画布。可缩放、拖拽平移，也可用节点搜索定位。',
+        onPointerDown: event => {
+          if (event.button !== 0) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          pointer.current = { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY }
+        },
+        onPointerMove: event => {
+          const at = pointer.current
+          if (!at) return setHover(locate(event))
+          const x = event.clientX, y = event.clientY
+          const dx = x - at.x, dy = y - at.y
+          pointer.current = { ...at, x, y }
+          if (dx || dy) move(old => ({ ...old, x: old.x + dx, y: old.y + dy }))
+        },
+        onPointerUp: event => {
+          const at = pointer.current
+          pointer.current = null
+          if (at && Math.hypot(event.clientX - at.startX, event.clientY - at.startY) < 5) {
+            const found = locate(event)
+            if (found) choose(found)
+            else clear()
+          }
+        },
+        onPointerCancel: () => { pointer.current = null },
+        onPointerLeave: () => setHover(null),
+        onKeyDown: event => {
+          const direction = { ArrowLeft: [30, 0], ArrowRight: [-30, 0], ArrowUp: [0, 30], ArrowDown: [0, -30] }[event.key]
+          if (direction) {
+            event.preventDefault()
+            move(old => ({ ...old, x: old.x + direction[0], y: old.y + direction[1] }))
+          }
+          if (event.key === '+' || event.key === '=') zoomAt(1.25)
+          if (event.key === '-') zoomAt(.8)
+          if (event.key === 'Home') { event.preventDefault(); fit() }
+          if (event.key === 'Escape') clear()
+        },
+      }),
+      h('div', { className: 'rw-network-nav', role: 'group', 'aria-label': '画布缩放与定位' },
+        btn('−', () => zoomAt(.8), { 'aria-label': '缩小' }),
+        btn('+', () => zoomAt(1.25), { 'aria-label': '放大' }),
+        btn('适应画布', fit),
+        h('span', { className: 'rw-network-tag' }, Math.round(camera.zoom * 100) + '%')),
+      h('button', { type: 'button', className: 'rw-network-minimap', 'aria-label': '图谱小地图，点击居中',
+        onClick: event => {
+          const box = event.currentTarget.getBoundingClientRect()
+          const scale = Math.min((box.width - 12) / layout.bounds.width, (box.height - 12) / layout.bounds.height)
+          const mx = (box.width - layout.bounds.width * scale) / 2 - layout.bounds.left * scale
+          const my = (box.height - layout.bounds.height * scale) / 2 - layout.bounds.top * scale
+          const keyboard = event.detail === 0
+          center(keyboard ? { x: layout.bounds.left + layout.bounds.width / 2, y: layout.bounds.top + layout.bounds.height / 2 } :
+            { x: (event.clientX - box.left - mx) / scale, y: (event.clientY - box.top - my) / scale })
+        } }, h('canvas', { ref: mapRef, 'aria-hidden': true })))
+  }
+
+  function Inspector({ selected, dataMap, layout, fullLayout, pick, openNode, openEvidence, traceEvidence, hops }) {
+    if (!selected) return h('aside', { className: 'rw-network-inspector', 'aria-label': '图谱详情' },
+      h('p', { className: 'rw-meta' }, '点击图中节点，或搜索节点名称来查看证据。'))
+    const local = graphDistances(layout.neighbors, selected.id, hops)
+    const detailed = graphDistances(fullLayout.neighbors, selected.id, 2)
+    const entries = new Set([...detailed].filter(([id]) => dataMap.get(id)?.type === 'entry').map(([id]) => id))
+    for (const { edge } of layout.links) {
+      if (edge.source === selected.id || edge.target === selected.id) {
+        for (const id of edge.entryIds ?? []) entries.add(id)
+      }
+    }
+    entries.delete(selected.id)
+    const adjacent = [...local].filter(([id]) => id !== selected.id)
+    return h('aside', { className: 'rw-network-inspector', 'aria-label': '图谱详情', 'aria-live': 'polite' },
+      tag(selected), h('h3', null, caption(selected, dataMap)),
+      h('div', { className: 'rw-network-tools' }, btn(selected.type === 'entry' ? '查看来源' : '打开详情', () => openNode(selected)),
+        traceEvidence && btn('查看关联证据', () => traceEvidence(selected))),
+      graphStates[selected.effective_status || selected.review_status] && h('p', { className: 'rw-meta' }, graphStates[selected.effective_status || selected.review_status]),
+      selected.pending_update && h('p', { className: 'rw-meta' }, '当前显示已发布版本。'),
+      selected.entry_count != null && h('p', { className: 'rw-meta' }, graphNumber.format(selected.entry_count) + ' 条证据'),
+      selected.evidence_page != null && h('p', { className: 'rw-meta' }, 'PDF 第 ' + selected.evidence_page + ' 页' + (selected.evidence_page_verified === false ? '（待核）' : '')),
+      (selected.reason || selected.condition) && h('p', null, selected.reason || selected.condition),
+      selected.evidence && h('blockquote', null, selected.evidence),
+      selected.type === 'entry' && Number.isInteger(selected.evidence_start) && btn('定位原文', () => openEvidence(selected)),
+      adjacent.length > 0 && h('div', null, h('p', { className: 'rw-meta' }, '关联节点 ' + adjacent.length),
+        h('div', { className: 'rw-network-near' }, adjacent.slice(0, 16).map(([id, distance]) =>
+          btn(caption(dataMap.get(id), dataMap), () => pick(id), { key: id, className: 'rw-chip', title: distance + ' 跳' })))),
+      entries.size > 0 && h('div', null, h('p', { className: 'rw-meta' }, '关联证据 ' + entries.size),
+        h('div', { className: 'rw-network-near' }, [...entries].slice(0, 12).map(id =>
+          btn(caption(dataMap.get(id), dataMap), () => pick(id, true), { key: id, className: 'rw-chip' })))))
+  }
+
+  function Graph({ data, navigate, route, open }) {
+    const [find, setFind] = useState(''), [filter, setFilter] = useState(route?.query ?? '')
+    const [compact, setCompact] = useState(true), [chosen, choose] = useState(null)
+    const [focus, focusOn] = useState(null), [hops, setHops] = useState(1)
+    const overview = data.overview === true
+    const fullModel = useMemo(() => ({
+      neighbors: graphNeighbors(data.nodes, data.edges),
+      byId: new Map(data.nodes.map(node => [node.id, node])),
+    }), [data])
+    const shown = useMemo(() => !overview && compact ? compactGraph(data) : data, [data, compact, overview])
+    const layout = useMemo(() => layoutGraph(shown.nodes, shown.edges), [shown])
+    const count = data.nodes.filter(node => node.type === 'entry').length
+    const pick = (id, detailOnly = false) => {
+      if (detailOnly) setCompact(false)
+      choose(id)
+      focusOn({ id })
+    }
+    const openNode = node => {
+      if (node.type === 'disagreement') navigate({ screen: 'difference', name: node.disagreement_id, label: node.label })
+      else if (node.type === 'source' || node.type === 'entry') navigate({ screen: 'page', type: 'source', name: node.source_id,
+        label: node.type === 'source' ? node.label : fullModel.byId.get('source:' + node.source_id)?.label })
+      else navigate({ screen: 'page', type: node.type, name: node.label, label: node.label })
+    }
+    const openEvidence = node => {
+      if (open) open({ ...node, title: fullModel.byId.get('source:' + node.source_id)?.label })
+      else navigate({ screen: 'passage', name: node.source_id, digest: node.digest, offset: Math.max(0, node.evidence_start - 80),
+        label: fullModel.byId.get('source:' + node.source_id)?.label, hitStart: node.evidence_start, hitText: node.evidence })
+    }
+    const locate = find.trim().toLocaleLowerCase()
+    const matches = locate ? data.nodes.filter(node => caption(node, fullModel.byId)?.toLocaleLowerCase().includes(locate)).slice(0, 8) : []
+    const searchNode = node => pick(node.id, !layout.byId.has(node.id))
+    const active = fullModel.byId.get(chosen)
+    const trace = filter.trim() || (active && (active.type === 'entry' ? fullModel.byId.get('source:' + active.source_id)?.label : active.label)) || ''
+    const submit = (event, action) => { event.preventDefault(); action() }
+    const mode = value => { setCompact(value); if (value && !['source', 'problem', 'method'].includes(active?.type)) choose(null) }
+    const queryGraph = query => navigate({ screen: 'graph', query, mode: 'evidence' })
+    return h('section', { className: 'rw-network', 'aria-label': '探索图谱' },
+      h('div', { className: 'rw-network-tools' },
+        btn('全库概览', () => navigate({ screen: 'graph', mode: 'overview' }), { 'aria-pressed': overview, className: 'rw-chip' }),
+        h('form', { onSubmit: event => submit(event, () => queryGraph(filter.trim())) },
+          h('input', { value: filter, onChange: event => setFilter(event.target.value), 'aria-label': '筛选关系图', placeholder:'搜索全库关系' }),
+          h('button', { className: 'rw-btn', type: 'submit' }, '筛选关系图')),
+        btn('证据路径图', () => navigate({ screen: 'paths', query: trace }), { disabled: !trace, title: trace || '先输入概念或选择节点' }),
+        ...['problem', 'method'].map(type => btn(graphTypes[type] + '社区', () => navigate({ screen: 'communities', type }), { key: type, className: 'rw-chip' }))),
+      h('div', { className: 'rw-network-tools' },
+        overview ? btn('证据详情图', () => queryGraph(trace), { className: 'rw-chip' }) :
+          h(React.Fragment, null,
+            btn('核心关系', () => mode(true), { 'aria-pressed': compact, className: 'rw-chip' }),
+            btn('完整证据图', () => mode(false), { 'aria-pressed': !compact, className: 'rw-chip' })),
+        btn('一跳', () => setHops(1), { 'aria-pressed': hops === 1, className: 'rw-chip' }),
+        btn('两跳', () => setHops(2), { 'aria-pressed': hops === 2, className: 'rw-chip' }),
+        h('form', { onSubmit: event => submit(event, () => { if (matches.length) searchNode(matches[0]) }) },
+          h('input', { value: find, onChange: event => setFind(event.target.value), 'aria-label': '搜索图中节点', placeholder: '图内找节点' }),
+          h('button', { className: 'rw-btn', type: 'submit', disabled: !matches.length }, '定位'))),
+      locate && h('div', { className: 'rw-network-results', 'aria-label': '图内节点搜索结果' }, matches.length
+        ? matches.map(node => btn(caption(node, fullModel.byId), () => searchNode(node), { key: node.id, className: 'rw-chip' }))
+        : h('p', { className: 'rw-meta' }, '当前图中没有匹配节点。可用「搜索全库关系」扩大查找。')),
+      shown.nodes.length ? h(React.Fragment, null,
+        h('div', { className: 'rw-network-main' },
+          h(GraphCanvas, { layout, chosen, choose, focus, clear: () => choose(null), hops }),
+          h(Inspector, { selected: active, dataMap: fullModel.byId, layout, fullLayout: fullModel, pick, openNode, openEvidence, hops,
+            traceEvidence: overview ? node => queryGraph(node.label) : null })),
+        h('div', { className: 'rw-network-legend', 'aria-label': '图例' },
+          [...new Set(shown.nodes.map(node => node.type))].map(type => h('span', { key: type }, tag({ type }))),
+          h('span', null, graphNumber.format(shown.nodes.length) + ' 个节点 · ' + (overview
+            ? '覆盖 ' + graphNumber.format(data.source_count ?? shown.nodes.filter(node => node.type === 'source').length) + ' 份来源' +
+              (data.truncated ? ' · 已聚合主要主题，可搜索查看更多关系' : '')
+            : graphNumber.format(count) + ' 条证据' + (data.truncated ? ' · 当前结果为节选，可筛选全库关系' : '')))))
+        : h('p', { className: 'rw-meta' }, '没有匹配的关系。试试其他问题、方法或论文标题。'))
+  }
+
+  const linkNames = {
+    has_entry: '包含证据', studies: '研究问题', uses: '使用方法', member_of: '所在社区',
+    subtopic_of: '上层概念', cites: '引用', co_cited: '共同被引', compares: '对照', grounded_in: '来源',
+  }
+
+  function Paths({ data, open, navigate, route }) {
+    const [selected, setSelected] = useState(0), [focus, setFocus] = useState(null)
+    const entry = data.entries[selected] ?? data.entries[0]
+    const nodes = useMemo(() => new Map(data.nodes.map(node => [node.id, node])), [data])
+    if (!entry) return h('p', { className: 'rw-meta' }, '没有找到能回到原文的路径。')
+    const source = 'source:' + entry.source_id
+    const ending = entry.path.at(-1)
+    const attached = nodes.has(source) && !entry.path.includes(source) &&
+      data.edges.some(edge => (edge.source === source && edge.target === ending) || (edge.target === source && edge.source === ending))
+    const path = attached ? [...entry.path, source] : entry.path
+    const focused = nodes.get(focus && path.includes(focus) ? focus : ending)
+    const transition = (a, b) => data.edges.find(edge => (edge.source === a && edge.target === b) || (edge.target === a && edge.source === b))
+    return h('section', { className: 'rw-network', 'aria-label': '证据路径图' },
+      h('div', { className: 'rw-network-tools' },
+        navigate && btn('返回探索图谱', () => navigate({ screen: 'graph', query: route?.query ?? '' })),
+        ...data.entries.map((item, i) => btn('路径 ' + (i + 1), () => { setSelected(i); setFocus(null) },
+          { key: item.source_id + '/' + item.ordinal, className: 'rw-chip', 'aria-pressed': i === selected }))),
+      h('ol', { className: 'rw-path-graph', 'aria-label': '按实际关联展开的证据路径' }, path.map((id, i) => {
+        const node = nodes.get(id) ?? { type: '', label: id }
+        const link = i && transition(path[i - 1], id)
+        return h('li', { key: id }, i > 0 && h('span', { className: 'rw-path-connector' }, linkNames[link?.type] || link?.type || '关联'),
+          h('button', { type: 'button', className: 'rw-path-card', title: node.label, 'aria-pressed': focused?.id === id, onClick: () => setFocus(id) },
+            tag(node), h('b', null, node.label)))
+      })),
+      h('div', { className: 'rw-network-inspector' },
+        focused && h('h3', null, focused.label),
+        entry.evidence_page != null && h('p', { className: 'rw-meta' }, 'PDF 第 ' + entry.evidence_page + ' 页'),
+        h('blockquote', null, entry.evidence),
+        h('div', { className: 'rw-network-tools' }, btn('查看原文', () => open(entry)))))
+  }
+
+  return { Graph, Paths }
+}
+return {compactGraph, layoutGraph, graphStyles, createGraphViews}
+})()
+clientModules.reader = (() => {
+const READER_CHARS = 9000
+const readerNumber = new Intl.NumberFormat('zh-CN')
+const readerDirections = { positive: '正向', negative: '反向', neutral: '中性', unclear: '方向待定' }
+const readerReferenceIssues = { source_updated: '来源已有更新', evidence_review_downgraded: '证据需重新评估', entry_missing: '原条目已不可用', entry_changed: '原条目已变化' }
+const readerConditions = { dataset_or_task: '数据或任务', metric: '指标', baseline: '基线', budget: '预算' }
+const readerAssessments = { match: '可比', different: '不同', unknown: '未知', not_applicable: '不适用' }
+const readerReviewStates = { supported: '引文支持', unreviewed: '尚未复核', contradicted: '引文反驳', insufficient: '证据不足' }
+const readerIndex = offset => Math.floor(Math.max(0, offset) / READER_CHARS)
+const readerRange = (a, b) => readerNumber.format(a) + ' – ' + readerNumber.format(b)
+
+// SQLite offsets are Unicode code points. DOM offsets must be converted before looking up excerpts.
+function readerParts(chunk, hit) {
+  const points = Array.from(chunk.content)
+  const textEnd = chunk.offset + points.length
+  const proposed = (chunk.page_ranges || []).map(range => range.start).filter(offset => offset > chunk.offset && offset < textEnd)
+  const cuts = [...new Set([chunk.offset, ...proposed, textEnd])].sort((a, b) => a - b)
+  const quote = hit?.text ? Array.from(hit.text) : []
+  const groups = []
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [start, end] = [cuts[i], cuts[i + 1]]
+    const slice = (a, b) => points.slice(a - chunk.offset, b - chunk.offset).join('')
+    const page = (chunk.page_ranges || []).find(range => range.start <= start && start < range.end)
+    const overlapStart = Math.max(start, hit?.start ?? Infinity)
+    const overlapEnd = Math.min(end, (hit?.start ?? Infinity) + quote.length)
+    const exact = overlapStart < overlapEnd && slice(overlapStart, overlapEnd) ===
+      quote.slice(overlapStart - hit.start, overlapEnd - hit.start).join('')
+    if (exact) {
+      groups.push({ start, page, before: slice(start, overlapStart), mark: slice(overlapStart, overlapEnd),
+        after: slice(overlapEnd, end), anchor: hit.start >= start && hit.start < end })
+    } else if (hit?.start >= start && hit.start < end) {
+      groups.push({ start, page, before: slice(start, hit.start), after: slice(hit.start, end), anchor: true })
+    } else {
+      groups.push({ start, page, before: slice(start, end) })
+    }
+  }
+  return groups
+}
+
+function readerSelection(viewport, windows, total, revision, selection = viewport?.ownerDocument.getSelection()) {
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return null
+  const selected = selection.getRangeAt(0)
+  function locate(container, offset) {
+    const raw = (container.nodeType === 1 ? container : container.parentElement)?.closest('[data-reader-offset]')
+    if (!raw || !viewport.contains(raw)) return null
+    const prefix = viewport.ownerDocument.createRange()
+    prefix.selectNodeContents(raw)
+    prefix.setEnd(container, offset)
+    return Number(raw.dataset.readerOffset) + Array.from(prefix.toString()).length
+  }
+  const start = locate(selected.startContainer, selected.startOffset)
+  const end = locate(selected.endContainer, selected.endOffset)
+  if (start == null || end == null || start >= end || end > total || end - start > 12000) return null
+  const excerpts = []
+  for (let index = readerIndex(start); index <= readerIndex(end - 1); index++) {
+    const chunk = windows.get(index)
+    if (!chunk || chunk.digest !== revision) return null
+    const from = Math.max(0, start - chunk.offset)
+    const to = Math.min(chunk.end_offset, end) - chunk.offset
+    excerpts.push(Array.from(chunk.content).slice(from, to).join(''))
+  }
+  const text = excerpts.join('')
+  return text.trim() ? { start, end, text } : null
+}
+
+function createReaderViews(React, { request, share, button, badge }) {
+  const { createElement: h, useEffect, useLayoutEffect, useMemo, useRef, useState } = React
+
+  function Reader({ route, navigate }) {
+    const { name, digest: routeDigest, label } = route
+    const origin = Math.max(0, route.hitStart ?? route.offset ?? 0)
+    const first = readerIndex(origin)
+    const [doc, setDoc] = useState(null)
+    const [windows, setWindows] = useState(new Map())
+    const [heights, setHeights] = useState({})
+    const [measure, setMeasure] = useState(0)
+    const [frame, setFrame] = useState({ top: 0, height: 620 })
+    const [epoch, setEpoch] = useState(0)
+    const [outline, setOutline] = useState(null)
+    const [evidence, setEvidence] = useState(null)
+    const [excerptsOffset, setExcerptsOffset] = useState(null)
+    const [evidenceLoading, setEvidenceLoading] = useState(false)
+    const [errors, setErrors] = useState({})
+    const [side, setSide] = useState('')
+    const [hit, setHit] = useState({ start: origin, text: route.hitText })
+    const [excerpt, setExcerpt] = useState(null)
+    const [feedback, setFeedback] = useState('')
+    const [page, setPage] = useState(null)
+    const activeJump = useRef(origin)
+    const viewport = useRef(null)
+    const wanted = useRef(new Set())
+    const lifetime = useRef(null)
+    const animation = useRef(0)
+    const batch = useRef(new Set())
+
+    const onScroll = event => {
+      const el = event.currentTarget
+      if (animation.current) return
+      animation.current = requestAnimationFrame(() => {
+        animation.current = 0
+        setFrame({ top: el.scrollTop, height: el.clientHeight || 620 })
+        const point = el.getBoundingClientRect().top + 82
+        const marker = [...el.querySelectorAll('[data-reader-page]')].reverse().find(item => item.getBoundingClientRect().top <= point)
+        setPage(marker ? Number(marker.dataset.readerPage) : null)
+      })
+    }
+
+    useEffect(() => {
+      const controller = new AbortController()
+      lifetime.current = controller
+      batch.current = new Set()
+      activeJump.current = origin
+      setDoc(null)
+      setWindows(new Map())
+      setHeights({})
+      setOutline(null)
+      setEvidence(null)
+      setExcerptsOffset(null)
+      setEvidenceLoading(false)
+      setErrors({})
+      setExcerpt(null)
+      setPage(null)
+      const offset = first * READER_CHARS
+      request('read', { source_id: name, ...(routeDigest ? { digest: routeDigest } : {}), offset, limit: READER_CHARS }, controller.signal)
+        .then(result => {
+          if (controller.signal.aborted) return
+          if (!result?.digest || result.offset !== offset || (routeDigest && result.digest !== routeDigest)) throw new Error('原文版本或位置已变化，请重新打开资料。')
+          setDoc({ digest: result.digest, total: result.total_length, snapshot: result.snapshot, title: result.title || label || name })
+          setWindows(new Map([[first, result]]))
+          setFrame({ top: first * 1900, height: 620 })
+          const readOutline = request('sections', { source_id: name, digest: result.digest }, controller.signal)
+          readOutline.then(value => {
+            if (!controller.signal.aborted) setOutline(value.sections || [])
+          }).catch(() => { if (!controller.signal.aborted) setOutline([]) })
+          loadEvidence({ revision: result.digest, signal: controller.signal, offset: 0 })
+        }).catch(error => { if (!controller.signal.aborted) setErrors({ initial: String(error.message || error) }) })
+      return () => { controller.abort(); cancelAnimationFrame(animation.current); animation.current = 0 }
+    }, [name, routeDigest, origin, epoch])
+
+    function loadEvidence({ revision, signal, offset }) {
+      setEvidenceLoading(true)
+      request('page', { page_type: 'source', name, limit: 60, offset }, signal)
+        .then(result => {
+          if (signal.aborted) return
+          const entries = (result.entries || []).filter(item => !item.digest || item.digest === revision)
+          setEvidence(previous => offset ? [...(previous || []), ...entries] : entries)
+          setExcerptsOffset(result.next_offset ?? null)
+        }).catch(() => {
+          if (!signal.aborted && offset === 0) setEvidence([])
+        }).finally(() => { if (!signal.aborted) setEvidenceLoading(false) })
+    }
+
+    const count = doc ? Math.max(1, Math.ceil(doc.total / READER_CHARS)) : 0
+    const layout = useMemo(() => {
+      const positions = [0]
+      for (let index = 0; index < count; index++) {
+        const expected = index + 1 === count ? Math.max(180, 1900 * (doc.total - index * READER_CHARS) / READER_CHARS) : 1900
+        positions.push(positions[index] + (heights[index] || expected))
+      }
+      return positions
+    }, [count, doc?.total, heights])
+    const findWindow = offset => {
+      const i = layout.findIndex(position => position > offset)
+      return i < 0 ? Math.max(0, count - 1) : Math.max(0, i - 1)
+    }
+    const anchorWindow = activeJump.current == null ? null : Math.min(count - 1, readerIndex(activeJump.current))
+    const visible = anchorWindow ?? findWindow(frame.top + 34)
+    const endVisible = anchorWindow ?? findWindow(frame.top + Math.max(50, frame.height - 35))
+    const startWindow = Math.max(0, visible - 1)
+    const endWindow = Math.min(count - 1, Math.max(visible, endVisible) + 1, visible + 4)
+    const indexes = doc ? Array.from({ length: endWindow - startWindow + 1 }, (_, i) => startWindow + i) : []
+    wanted.current = new Set(indexes)
+
+    useEffect(() => {
+      if (!doc) return
+      for (const index of [visible, ...indexes.filter(index => index !== visible)]) {
+        if (windows.has(index) || errors[index] || batch.current.has(index)) continue
+        batch.current.add(index)
+        const signal = lifetime.current.signal
+        const pending = batch.current
+        const offset = index * READER_CHARS
+        request('read', { source_id: name, digest: doc.digest, offset, limit: READER_CHARS }, signal).then(result => {
+          if (signal.aborted) return
+          if (result?.digest !== doc.digest || result.offset !== offset) throw new Error('旧版原文已不可用。')
+          if (result.snapshot === 'published') setDoc(previous => previous.snapshot === 'published' ?
+            previous : { ...previous, snapshot: 'published' })
+          setWindows(previous => {
+            const next = new Map(previous)
+            next.set(index, result)
+            if (next.size > 12) {
+              for (const key of next.keys()) {
+                if (!wanted.current.has(key)) next.delete(key)
+                if (next.size <= 12) break
+              }
+            }
+            return next
+          })
+        }).catch(error => {
+          if (!signal.aborted) setErrors(previous => ({ ...previous, [index]: String(error.message || error) }))
+        }).finally(() => pending.delete(index))
+      }
+    }, [doc, visible, startWindow, endWindow, errors, windows])
+
+    useLayoutEffect(() => {
+      const el = viewport.current
+      if (!el) return
+      const measured = {}
+      let adjustment = 0
+      for (const chunk of el.querySelectorAll('[data-reader-window][data-loaded]')) {
+        const index = Number(chunk.dataset.readerWindow)
+        const height = Math.max(1, chunk.getBoundingClientRect().height)
+        const delta = height - (layout[index + 1] - layout[index])
+        if (Math.abs(delta) <= 1) continue
+        measured[index] = height
+        if (index < visible) adjustment += delta
+      }
+      if (Object.keys(measured).length) setHeights(previous => ({ ...previous, ...measured }))
+      if (activeJump.current == null) {
+        if (adjustment) {
+          el.scrollTop = Math.max(0, el.scrollTop + adjustment)
+          setFrame({ top: el.scrollTop, height: el.clientHeight || 620 })
+        }
+        return
+      }
+      const index = Math.min(count - 1, readerIndex(activeJump.current))
+      if (!windows.has(index)) {
+        if (layout[index] != null) el.scrollTop = layout[index]
+        return
+      }
+      const chunk = el.querySelector('[data-reader-window="' + index + '"]')
+      const target = chunk?.querySelector('[data-reader-anchor]') || chunk
+      if (!target) return
+      const position = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+      const smooth = el.scrollTop > 0 && Math.abs(position - el.scrollTop) < el.clientHeight * 1.5 &&
+        !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      activeJump.current = null
+      if (smooth) el.scrollTo({ top: Math.max(0, position - 18), behavior: 'smooth' })
+      else { el.scrollTop = Math.max(0, position - 18); setFrame({ top: el.scrollTop, height: el.clientHeight || 620 }) }
+    }, [count, layout, hit, windows, startWindow, endWindow, measure])
+
+    useEffect(() => {
+      const el = viewport.current
+      if (!el || typeof ResizeObserver !== 'function') return
+      const observer = new ResizeObserver(() => setMeasure(value => value + 1))
+      for (const item of el.querySelectorAll('[data-reader-window][data-loaded]')) observer.observe(item)
+      return () => observer.disconnect()
+    }, [startWindow, endWindow, windows])
+
+    useEffect(() => {
+      const owner = viewport.current?.ownerDocument
+      if (!owner || !doc) return
+      const detect = () => setExcerpt(readerSelection(viewport.current, windows, doc.total, doc.digest))
+      owner.addEventListener('selectionchange', detect)
+      return () => owner.removeEventListener('selectionchange', detect)
+    }, [doc, windows])
+
+    function goTo(offset, text) {
+      const exact = Math.max(0, Math.min(doc.total - 1, offset))
+      activeJump.current = exact
+      setHit({ start: exact, text })
+      setPage(null)
+      setFrame({ top: layout[readerIndex(exact)] || 0, height: viewport.current?.clientHeight || 620 })
+      setSide('')
+    }
+
+    async function addExcerpt(item) {
+      const marked = item?.evidence ? {
+        start: item.evidence_start, end: item.evidence_start + Array.from(item.evidence).length, text: item.evidence,
+      } : excerpt
+      if (!marked) return
+      try {
+        await share?.('《' + doc.title + '》\n原文字符 ' + readerRange(marked.start, marked.end) + '（版本 ' + doc.digest.slice(0, 12) + '）\n\n' + marked.text, 'context')
+        setFeedback('已处理所选原文')
+      } catch (error) { setFeedback(String(error.message || error)) }
+    }
+
+    if (!doc) return errors.initial ? h('div', { className: 'rw-empty' },
+      h('p', { role: 'alert' }, errors.initial), button('重试', () => setEpoch(value => value + 1))) :
+      h('div', { className: 'rw-reader-skeleton', role: 'status', 'aria-label': '正在读取原文' },
+        ...[0, 1, 2, 3].map(key => h('i', { key })))
+    const shown = windows.get(visible)
+    const physical = shown?.page_ranges?.find(range => range.page === page) || shown?.page_ranges?.[0]
+    const range = physical || (shown ? { start: shown.offset, end: shown.end_offset } : { start: 0, end: 0 })
+    const nearby = evidence?.filter(item => item.evidence_start >= range.start && item.evidence_start < range.end)
+    const contents = (outline || []).filter(item => item.start != null)
+    const currentSection = [...contents].reverse().find(item => item.start <= range.start) || contents[0]
+
+    return h('section', { className: 'rw-reader', 'data-side': side, 'aria-label': '原文阅读器' },
+      h('div', { className: 'rw-reader-tools' },
+        button('来源目录', () => setSide(value => value === 'outline' ? '' : 'outline'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'outline' }),
+        button('关联证据', () => setSide(value => value === 'evidence' ? '' : 'evidence'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'evidence' }),
+        button('提炼进度', () => navigate({ screen: 'progress', name, label: doc.title }), 'rw-chip'),
+        doc.snapshot === 'published' && button('阅读最新原文', () => navigate({ screen: 'passage', name, label: doc.title }), 'rw-chip'),
+        share && excerpt && button('附加或复制选中原文', () => addExcerpt(), 'rw-btn', { onMouseDown: e => e.preventDefault() }),
+        feedback && h('span', { className: 'rw-meta', role: 'status' }, feedback)),
+      doc.snapshot === 'published' && h('p', { className: 'rw-index-note' }, '正在阅读已发布的旧版原文。'),
+      h('div', { className: 'rw-reader-layout' },
+        h('aside', { className: 'rw-reader-side rw-reader-outline', 'aria-label': '来源目录' },
+          h('h3', null, '来源目录'),
+          contents.length ? contents.map(item => h('button', {
+            type: 'button', key: item.ordinal, className: 'rw-reader-section',
+            style: { '--rw-depth': Math.min(4, Math.max(0, (item.level || 1) - 1)) },
+            'aria-current': currentSection?.ordinal === item.ordinal ? 'location' : undefined,
+            onClick: () => goTo(item.start),
+          }, h('span', null, item.title), item.start_page && h('small', null, '第 ' + item.start_page + ' 页'))) :
+            h('p', { className: 'rw-meta' }, outline ? '这份资料没有可用目录。' : '正在读取目录…')),
+        h('div', { className: 'rw-reader-center' },
+          h('div', { className: 'rw-reader-pagebar' },
+            h('span', { className: 'rw-meta' }, shown ? '原文字符 ' + readerRange(shown.offset, shown.end_offset) : '正在加载原文…'),
+            h('span', { className: 'rw-meta' }, physical ? 'PDF 第 ' + physical.page + ' 页' : '共 ' + readerNumber.format(doc.total) + ' 个字符')),
+          h('div', { className: 'rw-reader-scroll', tabIndex: 0, 'aria-label': '连续原文', ref: viewport, onScroll },
+            h('div', { style: { height: layout[startWindow] } }),
+            ...indexes.map(index => {
+              const chunk = windows.get(index)
+              const slots = { key: index, 'data-reader-window': index }
+              if (!chunk) return h('div', { ...slots, className: 'rw-reader-placeholder', style: { height: layout[index + 1] - layout[index] } },
+                errors[index] ? h(React.Fragment, null, h('p', { role: 'alert' }, errors[index]), button('重试这一段', () => setErrors(previous => {
+                  const next = { ...previous }; delete next[index]; return next
+                }))) : h('i', { 'aria-label': '正在读取片段' }))
+              return h('div', { ...slots, 'data-loaded': '', className: 'rw-reader-window' },
+                h('div', { 'data-reader-offset': chunk.offset, className: 'rw-reader-raw' },
+                  ...readerParts(chunk, hit).map(part => h('span', {
+                    key: part.start, 'data-reader-page': part.page?.page, className: 'rw-reader-part',
+                  }, part.before, (part.anchor || part.mark) && h(part.mark ? 'mark' : 'span',
+                    { 'data-reader-anchor': part.anchor ? '' : undefined, className: part.mark ? 'rw-reader-highlight' : 'rw-reader-anchor' }, part.mark), part.after))))
+            }),
+            h('div', { style: { height: layout[count] - layout[endWindow + 1] + (count > 1 ? Math.max(0, frame.height - 32) : 0) } })),
+          h('nav', { className: 'rw-reader-foot', 'aria-label': '原文位置' },
+            button('上一段', () => goTo((visible - 1) * READER_CHARS), 'rw-btn', { disabled: visible === 0 }),
+            h('span', { className: 'rw-meta' }, (visible + 1) + ' / ' + count),
+            button('下一段', () => goTo((visible + 1) * READER_CHARS), 'rw-btn', { disabled: visible + 1 >= count }))),
+        h('aside', { className: 'rw-reader-side rw-reader-evidence', 'aria-label': '关联证据' },
+          h('h3', null, physical ? '本页证据' : '本段证据'),
+          nearby?.length ? nearby.map(item => h('article', { key: item.ordinal, className: 'rw-reader-citation' },
+            badge(item.review_status),
+            h('button', { type: 'button', className: 'rw-link', onClick: () => goTo(item.evidence_start, item.evidence) }, item.claim || '定位引文'),
+            item.evidence && h('blockquote', null, item.evidence),
+            share && item.evidence && button('附加或复制引文', () => addExcerpt(item), 'rw-link'))) :
+            h('p', { className: 'rw-meta' }, evidence ? '这里没有已保存的证据。' : '正在读取证据…'),
+          excerptsOffset != null && button('加载更多证据', () => loadEvidence({ revision: doc.digest, signal: lifetime.current.signal, offset: excerptsOffset }), 'rw-link', { disabled: evidenceLoading }))))
+  }
+
+  function Difference({ data, openAnchor, evidenceCard }) {
+    const [feedback, setFeedback] = useState('')
+    const refs = [...(data.entries || [])].sort((left, right) => {
+      const order = { positive: 0, negative: 1, neutral: 2, unclear: 3 }
+      return (order[left.direction] ?? 4) - (order[right.direction] ?? 4)
+    })
+    async function shareDifference() {
+      try {
+        const lines = [data.title, data.reason, ...Object.entries(data.conditions || {}).map(([k, v]) =>
+          readerConditions[k] + ' · ' + readerAssessments[v.assessment] + ' · ' + v.detail)]
+        for (const { entry, direction } of refs) if (entry) {
+          lines.push([readerDirections[direction], entry.title, entry.evidence_page != null ? 'PDF 第 ' + entry.evidence_page + ' 页' : '', entry.evidence].filter(Boolean).join(' · '))
+        }
+        await share?.(lines.filter(Boolean).join('\n\n'), 'context')
+        setFeedback('已处理分歧记录')
+      } catch (error) { setFeedback(String(error.message || error)) }
+    }
+    return h('section', { className: 'rw-reader-data-pane', 'aria-label': '论文分歧对照' },
+      h('div', { className: 'rw-article-head' }, badge(data.effective_status || data.status),
+        data.stale && h('span', { className: 'rw-meta' }, '引用已变化，需重新核对'),
+        share && button('附加或复制分歧记录', shareDifference, 'rw-link'),
+        feedback && h('span', { role: 'status', className: 'rw-meta' }, feedback)),
+      h('p', { className: 'rw-reason rw-diff-reason' }, data.reason),
+      h('h3', { className: 'rw-section-title' }, '实验条件对照'),
+      h('dl', { className: 'rw-condition-matrix' }, ...Object.entries(readerConditions).map(([key, label]) => {
+        const cell = data.conditions?.[key]
+        return h('div', { key }, h('dt', null, label),
+          h('dd', null, h('span', { className: 'rw-condition-color', 'data-condition': cell?.assessment || 'unknown' },
+            readerAssessments[cell?.assessment] || '未知'), cell?.detail && h('p', null, cell.detail)))
+      })),
+      h('h3', { className: 'rw-section-title' }, '双方证据'),
+      h('div', { className: 'rw-diff-columns' }, ...refs.map(ref => h('section', {
+        key: JSON.stringify([ref.source_id, ref.digest, ref.ordinal]), className: 'rw-diff-side', 'data-direction': ref.direction,
+      }, h('h4', null, readerDirections[ref.direction] || '方向待定'),
+      ref.issue && h('p', { className: 'rw-meta' }, readerReferenceIssues[ref.issue] || ref.issue),
+      ref.entry ? h(React.Fragment, null, evidenceCard(ref.entry),
+        ref.entry.evidence_start != null && button('定位这一侧原文', () => openAnchor(ref.entry), 'rw-btn')) :
+        h('p', { className: 'rw-meta' }, '原证据不可用 · 版本 ' + (ref.digest || '').slice(0, 12))))))
+  }
+
+  function Compare({ data, openAnchor, evidenceCard }) {
+    const [status, setStatus] = useState('')
+    const [group, setGroup] = useState(false)
+    const [sort, setSort] = useState({ column: 'title', direction: 1 })
+    const [active, setActive] = useState(null)
+    const cols = [['title','来源'], ['method','方法'], ['claim','核心发现'], ['condition','实验条件'],
+      ['review_status','复核状态'], ['evidence_page','页码']]
+    const shown = (data.entries || []).filter(row => !status || (row.review_status || 'unreviewed') === status)
+    const key = row => JSON.stringify([row.source_id, row.digest, row.ordinal])
+    const selected = shown.find(row => key(row) === active)
+    const compare = new Intl.Collator('zh-CN', { numeric: true })
+    shown.sort((left, right) => (group ? compare.compare(left.method || '', right.method || '') : 0) ||
+      sort.direction * compare.compare(String(left[sort.column] ?? ''), String(right[sort.column] ?? '')))
+    function changeSort(column) {
+      setSort(previous => ({ column, direction: previous.column === column ? -previous.direction : 1 }))
+    }
+    const segments = []
+    let previousGroup = null
+    for (const row of shown) {
+      const method = row.method || '未标注方法'
+      if (!segments.length || (group && previousGroup !== method)) {
+        segments.push({ method, rows: [] })
+        previousGroup = method
+      }
+      segments.at(-1).rows.push(h('tr', { key: key(row), 'data-selected': key(row) === active ? '' : undefined, onClick: () => setActive(key(row)) },
+        h('td', null, button(row.title || row.source_id, () => setActive(key(row)), 'rw-link', { 'aria-pressed': key(row) === active })),
+        h('td', null, row.method || '—'), h('td', null, row.claim || '—'), h('td', null, row.condition || '—'),
+        h('td', null, badge(row.review_status || 'unreviewed')), h('td', null, row.evidence_page ?? '—')))
+    }
+    return h('section', { className: 'rw-reader-data-pane', 'aria-label': '多来源对照' },
+      h('div', { className: 'rw-compare-controls' },
+        h('p', { className: 'rw-meta' }, '关联 ' + data.source_count + ' 个来源 · 当前显示 ' + shown.length + ' 条证据' + (data.truncated ? '（部分结果）' : '')),
+        h('label', null, '复核状态 ', h('select', { value: status, onChange: e => setStatus(e.target.value) },
+          h('option', { value: '' }, '全部'), ...Object.entries(readerReviewStates).map(([value, label]) => h('option', { key: value, value }, label)))),
+        h('label', null, h('input', { type: 'checkbox', checked: group, onChange: e => setGroup(e.target.checked) }), ' 按方法分组')),
+      h('div', { className: 'rw-compare-layout', 'data-inspector': selected ? '' : undefined },
+        shown.length ? h('div', { className: 'rw-compare-scroll', role: 'region', 'aria-label': '多来源对照表', tabIndex: 0 },
+          h('table', { className: 'rw-compare-table' }, h('thead', null, h('tr', null, ...cols.map(([key, label]) =>
+            h('th', { key, scope: 'col', 'aria-sort': sort.column === key ? (sort.direction === 1 ? 'ascending' : 'descending') : undefined },
+              button(label, () => changeSort(key), 'rw-link'), sort.column === key && h('span', { 'aria-hidden': true }, sort.direction === 1 ? ' ↑' : ' ↓'))))),
+          ...segments.map(({ method, rows }, index) => h('tbody', { key: method + index },
+            group && h('tr', { className: 'rw-compare-group' }, h('th', { colSpan: cols.length, scope: 'rowgroup' }, method)), ...rows)))) :
+          h('p', { className: 'rw-empty' }, '没有符合筛选条件的证据。'),
+        selected && h('aside', { className: 'rw-compare-inspector', 'aria-label': '选中证据' },
+          h('div', { className: 'rw-article-head' }, h('h3', null, '选中证据'), button('关闭证据', () => setActive(null), 'rw-link')),
+          evidenceCard(selected), selected.evidence_start != null && button('定位原文', () => openAnchor(selected), 'rw-btn'))))
+  }
+  return { Reader, Difference, Compare }
+}
+
+const readerStyles = `
+.rw-reader { container-type:inline-size; container-name:rw-reader; min-width:0; }
+.rw-reader-data-pane { container-type:inline-size; container-name:rw-reader-data; min-width:0; }
+.rw-reader-tools,.rw-reader-pagebar,.rw-reader-foot,.rw-compare-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.rw-reader-tools { margin-bottom:12px; }
+.rw-reader-tools .rw-reader-toggle { display:none; }
+.rw-reader-layout { display:grid; grid-template-columns:minmax(130px,176px) minmax(0,1fr) minmax(155px,200px); gap:12px; align-items:start; }
+.rw-reader-side,.rw-reader-center,.rw-compare-inspector { min-width:0; border:1px solid var(--rw-line); border-radius:12px; background:var(--rw-paper); }
+.rw-reader-side { display:grid; gap:9px; padding:12px; max-height:min(68vh,780px); overflow-y:auto; }
+.rw-reader-side h3 { font-size:13px; }
+.rw-reader-section { display:block; border:0; border-radius:7px; padding:6px 7px; padding-inline-start:calc(7px + var(--rw-depth) * 9px); background:transparent; text-align:start; width:100%; line-height:1.4; overflow-wrap:anywhere; }
+.rw-reader-section:hover,.rw-reader-section[aria-current] { background:var(--rw-wash); color:var(--rw-accent); }
+.rw-reader-section small { display:block; color:var(--rw-muted); margin-top:2px; }
+.rw-reader-pagebar,.rw-reader-foot { justify-content:space-between; padding:8px 12px; }
+.rw-reader-pagebar { border-bottom:1px solid var(--rw-line); }
+.rw-reader-foot { border-top:1px solid var(--rw-line); }
+.rw-reader-scroll { height:clamp(240px,62vh,710px); overflow:auto; overflow-anchor:none; overscroll-behavior:contain; scroll-padding:20px; }
+.rw-reader-window { padding:0 clamp(13px,4cqw,42px); }
+.rw-reader-window:first-of-type { padding-top:12px; }
+.rw-reader-raw { font:16px/1.83 "Crimson Text","STIX Two Text",Georgia,"Noto Serif CJK SC","Songti SC",serif; overflow-wrap:anywhere; white-space:pre-wrap; }
+.rw-reader-part { display:inline; }
+.rw-reader-highlight { color:var(--rw-ink); background:light-dark(#ffe29a,#766023); border-radius:3px; animation:rw-reader-flash .8s ease-out 1; }
+.rw-reader-anchor { display:inline-block; width:0; height:1em; vertical-align:baseline; }
+@keyframes rw-reader-flash { from { box-shadow:0 0 0 4px color-mix(in srgb,currentColor 35%,transparent); } to { box-shadow:0 0 0 0 transparent; } }
+@media (prefers-reduced-motion:reduce) { .rw-reader-highlight { animation:none; } }
+.rw-reader-citation { display:grid; gap:6px; border-top:1px solid var(--rw-line); padding-block:8px; }
+.rw-reader-citation .rw-link { text-align:start; }
+.rw-reader-citation blockquote { color:var(--rw-muted); font-size:12px; border-inline-start:2px solid var(--rw-line); padding-inline-start:8px; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; }
+.rw-reader-placeholder { padding:12px; }
+.rw-reader-skeleton { display:grid; gap:11px; min-height:132px; padding:14px; }
+.rw-reader-placeholder i,.rw-reader-skeleton i { display:block; height:12px; border-radius:6px; background:var(--rw-wash); }
+.rw-reader-skeleton i:nth-child(even) { width:76%; }
+.rw-condition-matrix { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.rw-condition-matrix > div { border:1px solid var(--rw-line); border-radius:9px; padding:10px; }
+.rw-condition-matrix dt { font-size:12px; color:var(--rw-muted); margin-bottom:5px; }
+.rw-condition-matrix dd p { margin-block-start:4px; }
+.rw-condition-color { display:inline-flex; padding:1px 6px; border-radius:5px; font-size:12px; background:var(--rw-wash); font-weight:600; }
+[data-condition="match"] { color:light-dark(#155948,#99e8cc); background:light-dark(#e0f5ed,#19372f); }
+[data-condition="different"] { color:light-dark(#89482a,#ffc0a0); background:light-dark(#feece1,#432e26); }
+.rw-diff-reason { margin-block:8px 15px !important; }
+.rw-diff-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; align-items:start; }
+.rw-diff-side { min-width:0; border:1px solid var(--rw-line); border-inline-start:3px solid var(--rw-line); border-radius:9px; padding:10px; }
+.rw-diff-side[data-direction="positive"] { border-inline-start-color:light-dark(#2e7867,#83cbb7); }
+.rw-diff-side[data-direction="negative"] { border-inline-start-color:light-dark(#a8522f,#ed9c78); }
+.rw-diff-side .rw-evidence,.rw-compare-inspector .rw-evidence { padding-inline:0; margin-block:5px; min-width:0; }
+.rw-compare-controls { margin-bottom:10px; }
+.rw-compare-controls label { white-space:nowrap; }
+.rw-compare-controls select { max-width:100%; color:var(--rw-ink); background:var(--rw-paper); border:1px solid var(--rw-line); border-radius:6px; padding:3px; }
+.rw-compare-layout { display:grid; gap:10px; }
+.rw-compare-layout[data-inspector] { grid-template-columns:minmax(0,1fr) minmax(160px,30%); }
+.rw-compare-scroll { overflow:auto; border:1px solid var(--rw-line); border-radius:10px; max-height:61vh; }
+.rw-compare-table { border-collapse:collapse; width:100%; min-width:550px; text-align:start; font-size:13px; }
+.rw-compare-table th,.rw-compare-table td { padding:8px 10px; text-align:start; vertical-align:top; border-bottom:1px solid var(--rw-line); }
+.rw-compare-table thead { position:sticky; top:0; background:var(--rw-paper); }
+.rw-compare-table tbody tr:not(.rw-compare-group) { cursor:pointer; }
+.rw-compare-table tbody tr:nth-child(even),.rw-compare-group,.rw-compare-table tbody tr:hover,.rw-compare-table tr[data-selected] { background:var(--rw-wash); }
+.rw-compare-table td:last-child { white-space:nowrap; }
+.rw-compare-inspector { padding:10px; align-self:start; max-height:61vh; overflow-y:auto; }
+@container rw-reader (max-width:760px) {
+  .rw-reader-tools .rw-reader-toggle { display:inline-flex; }
+  .rw-reader-layout { grid-template-columns:minmax(0,1fr); }
+  .rw-reader-side { display:none; max-height:180px; }
+  .rw-reader[data-side="outline"] .rw-reader-outline,.rw-reader[data-side="evidence"] .rw-reader-evidence { display:grid; order:-1; }
+}
+@container rw-reader-data (max-width:640px) {
+  .rw-condition-matrix { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .rw-diff-columns,.rw-compare-layout[data-inspector] { grid-template-columns:minmax(0,1fr); }
+  .rw-compare-inspector { order:-1; }
+}
+`
+return {createReaderViews, readerStyles}
+})()
+clientModules.workbench = (() => {
+// The same request budget is used by navigation, previews, and original-text loading.
+function createWorkbench(React, request) {
+  const { createElement: h, memo, useDeferredValue, useEffect, useRef, useState } = React
+  const records = new Map()
+  const queued = []
+  const freshFor = 1800
+  const maxRecords = 56
+  let active = 0
+
+  function ordered(value) {
+    if (Array.isArray(value)) return value.map(ordered)
+    if (!value || typeof value !== 'object') return value
+    return Object.fromEntries(Object.keys(value).sort().filter(k => value[k] !== undefined).map(k => [k, ordered(value[k])]))
+  }
+
+  function requestKey(task) {
+    return task ? JSON.stringify(ordered(task)) : ''
+  }
+
+  function recycle() {
+    for (const [key, record] of records) {
+      if (records.size <= maxRecords) break
+      if (!record.promise) records.delete(key)
+    }
+  }
+
+  function pump() {
+    while (active < 3 && queued.length) {
+      const item = queued.shift()
+      active++
+      Promise.resolve().then(() => request(...item.task)).then(value => {
+        item.record.data = value
+        item.record.error = ''
+        item.record.updated = Date.now()
+        item.resolve(value)
+      }, error => {
+        item.record.error = error?.message || String(error)
+        item.reject(error)
+      }).finally(() => {
+        active--
+        item.record.promise = null
+        recycle()
+        pump()
+      })
+    }
+  }
+
+  function load(task, { priority = 'normal', force = false } = {}) {
+    const key = requestKey(task)
+    const record = records.get(key) || { data: undefined, updated: 0, error: '', promise: null }
+    records.delete(key)
+    records.set(key, record)
+    if (record.promise) {
+      if (priority === 'normal') {
+        const i = queued.findIndex(item => item.record === record)
+        if (i > 0) queued.unshift(queued.splice(i, 1)[0])
+      }
+      return record.promise
+    }
+    if (!force && Date.now() - record.updated < freshFor) return Promise.resolve(record.data)
+    if (priority === 'preview' && queued.length > 2) return Promise.resolve(record.data)
+    record.error = ''
+    record.promise = new Promise((resolve, reject) => {
+      const job = { task, record, resolve, reject }
+      if (priority === 'normal') queued.unshift(job)
+      else queued.push(job)
+    })
+    pump()
+    return record.promise
+  }
+
+  function useRequest(task, refresh) {
+    const key = requestKey(task)
+    const previous = useRef()
+    const [, render] = useState(0)
+    useEffect(() => {
+      if (!key) return
+      let live = true
+      const force = previous.current?.key === key && previous.current.refresh !== refresh
+      previous.current = { key, refresh }
+      const finish = () => { if (live) render(n => n + 1) }
+      load(task, { force }).then(finish, finish)
+      return () => { live = false }
+    }, [key, refresh])
+    const value = records.get(key)
+    return { data: value?.data, error: value?.error, pending: !!key && value?.data === undefined && !value?.error }
+  }
+
+  function read(action, args, signal) {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    const result = load([action, args])
+    if (!signal) return result
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      result.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    })
+  }
+
+  function useHoverPreview() {
+    const timer = useRef()
+    const cancel = () => clearTimeout(timer.current)
+    useEffect(() => cancel, [])
+    return task => {
+      if (!task) return {}
+      const warm = () => {
+        cancel()
+        timer.current = setTimeout(() => load(task, { priority: 'preview' }).catch(() => {}), 150)
+      }
+      return { onPointerEnter: warm, onPointerLeave: cancel, onFocus: warm, onBlur: cancel }
+    }
+  }
+
+  const TopSearch = memo(function TopSearch({ formEvents, onSearch, onPalette }) {
+    const [draft, setDraft] = useState('')
+    const send = event => {
+      event.preventDefault()
+      const q = draft.trim()
+      if (q) onSearch(q)
+    }
+    return h('div', { className: 'rw-toolbar-search' },
+      h('form', { className: 'rw-search', role: 'search', ...formEvents(send) },
+        h('input', { type: 'search', 'aria-label': '搜索经验库', placeholder: '搜索标题、证据或原文', value: draft,
+          onChange: event => setDraft(event.target.value) }),
+        h('button', { className: 'rw-btn', type: 'submit', disabled: !draft.trim() }, '搜索')),
+      h('button', { className: 'rw-shortcut', type: 'button', onClick: onPalette, 'aria-label': '打开统一检索（Ctrl 或 Command 加 K）' },
+        h('kbd', null, 'Ctrl K')))
+  })
+
+  function Palette({ close, select, routes, preview }) {
+    const [draft, setDraft] = useState('')
+    const [mode, setMode] = useState('search')
+    const [index, setIndex] = useState(0)
+    const input = useRef()
+    const available = [
+      ['search', '关键词'], ['discover', '语义找论文'], ['hybrid', '混合检索'], ['graph', '图谱节点'],
+    ]
+    const query = draft.trim()
+    const deferred = useDeferredValue(query.toLocaleLowerCase())
+    const immediate = mode === 'search' && deferred
+      ? preview.filter(item => item.label.toLocaleLowerCase().includes(deferred)).slice(0, 5) : []
+    const items = query ? [{ label: '搜索“' + query + '”', route: { screen: mode, query } }, ...immediate]
+      : routes
+    useEffect(() => {
+      const previous = document.activeElement
+      input.current?.focus()
+      return () => { if (previous?.isConnected) previous.focus() }
+    }, [])
+    useEffect(() => setIndex(0), [draft, mode])
+    function keys(event) {
+      if (event.key === 'Escape') { event.preventDefault(); close(); return }
+      if (event.key === 'Tab') {
+        const focusable = [...event.currentTarget.querySelectorAll('button,input')].filter(item => !item.disabled)
+        const end = event.shiftKey ? focusable.at(0) : focusable.at(-1)
+        if (event.target === end) {
+          event.preventDefault()
+          ;(event.shiftKey ? focusable.at(-1) : focusable.at(0))?.focus()
+        }
+        return
+      }
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !items.length) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setIndex(i => (i + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length)
+      } else if (event.key === 'Enter' && event.target === input.current) {
+        event.preventDefault()
+        select((items[index] || items[0]).route)
+      }
+    }
+    return h('div', { className: 'rw-overlay', onClick: event => { if (event.target === event.currentTarget) close() } },
+      h('section', { className: 'rw-palette', role: 'dialog', 'aria-modal': true, 'aria-label': '统一检索', onKeyDown: keys },
+        h('header', null, h('h3', null, '统一检索'),
+          h('button', { type: 'button', className: 'rw-link', onClick: close }, '关闭')),
+        h('input', { ref: input, value: draft, type: 'search', 'aria-label': '检索词', placeholder: '输入研究问题、标题、方法或证据',
+          onChange: event => setDraft(event.target.value) }),
+        h('div', { className: 'rw-palette-modes', role: 'group', 'aria-label': '检索方式' },
+          ...available.map(([id, label]) => h('button', { key: id, className: 'rw-chip', type: 'button', 'aria-pressed': mode === id,
+            onClick: () => { setMode(id); input.current?.focus() } }, label))),
+        h('div', { className: 'rw-palette-results', 'aria-label': query ? '检索候选' : '快速跳转' },
+          ...items.map((item, i) => h('button', { key: requestKey(item.route), type: 'button', 'data-highlight': i === index,
+            onMouseEnter: () => setIndex(i), onClick: () => select(item.route) }, item.label))),
+        h('footer', null, '↑ ↓ 选择 · Enter 打开 · Esc 关闭')))
+  }
+
+  const directions = {
+    sources: 'M4 4h6v7H4zm10 0h6v7h-6zM4 15h6v5H4zm10 0h6v5h-6z',
+    discover: 'M10 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-3 5 5',
+    differences: 'M5 6h14m-7 0v13m-7-7 3-6 3 6m2 0 3-6 3 6M8 19h8',
+    graph: 'M6 6l12 4M6 6l2 12m10-8L8 18M4 6h4m6 4h6M6 18h4',
+    hub: 'M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    cards: 'M4 9h13v11H4zm3-4h13v11M8 13h5',
+    jobs: 'M7 5H4v15h16V5h-3M9 4h6v4H9zm-1 8 2 2 5-4m-7 7h8',
+  }
+  function Icon({ name }) {
+    return h('svg', { className:'rw-nav-icon', viewBox:'0 0 24 24', width:18, height:18,
+      fill:'none', stroke:'currentColor', strokeWidth:1.6, strokeLinecap:'round', strokeLinejoin:'round', 'aria-hidden':true },
+    h('path', { d:directions[name] }))
+  }
+
+  function Skeleton({ route }) {
+    return h('div', { className: 'rw-skeleton', 'data-shape': route.screen, role: 'status' },
+      h('span', { className: 'rw-sr-only' }, '正在读取本地经验库…'),
+      ...[0, 1, 2, 3].map(i => h('div', { key: i, 'aria-hidden': true }, h('span'), h('span'))))
+  }
+
+  return { requestKey, useRequest, read, useHoverPreview, TopSearch, Palette, Icon, Skeleton }
+}
+return {createWorkbench}
+})()
+clientModules.view = (() => {
+const { wikiStyles } = clientModules.style
+const { createGraphViews, graphStyles } = clientModules.graph
+const { createReaderViews, readerStyles } = clientModules.reader
+const { createWorkbench } = clientModules.workbench
 const TYPES = { paper: '论文', note: '笔记', trajectory: '执行轨迹', exemplar: '范例', chat: '问答', source: '来源', problem: '研究问题', method: '方法', claim: '发现', gap: '研究空白', entry: '证据', disagreement: '分歧' }
 const STATE = { ready: '已发布', pending: '待提炼', pending_update: '新版待提炼', unreviewed: '尚未复核', supported: '引文支持', contradicted: '引文反驳', insufficient: '证据不足', candidate: '候选分歧', different_conditions: '条件不同', comparable_opposite: '可比且方向相反', insufficient_evidence: '证据不足', needs_review: '需要复核' }
 const PRIMARY = { sources: '资料', discover: '找相关论文', differences: '研究分歧', graph: '关系图', hub: '课题与审计', cards: '范例与 Agent 经验', jobs: '任务' }
 const SIZE = 18
-const PASSAGE_SIZE = 1800
 const nf = new Intl.NumberFormat('zh-CN')
 const initial = { screen: 'sources', offset: 0 }
+const masterScreens = new Set(['sources', 'search', 'differences', 'discover', 'hybrid'])
+const inspectorScreens = new Set(['page', 'progress', 'difference', 'sections'])
+const allStyles = [wikiStyles, graphStyles, readerStyles].join('\n')
 
 function payload(route, browseOnly) {
   const { screen, name, offset = 0, type, query } = route
@@ -181,29 +1499,91 @@ function payload(route, browseOnly) {
     case 'paths': return ['paths', { query, limit: 12 }]
     case 'hybrid': return ['hybrid_search', { query, limit: 18 }]
     case 'jobs': return browseOnly ? ['job_status', {}] : null
-    case 'sources': return ['status', { limit: SIZE, offset }]
+    case 'sources': return ['status', { limit: SIZE, offset, ...(route.kind && { kind: route.kind }),
+      ...(route.state && { state: route.state }), ...(route.sort && route.sort !== 'recent' && { sort: route.sort }) }]
     case 'page': return ['page', { page_type: type, name, limit: SIZE, offset }]
     case 'progress': return ['progress', { source_id: name, limit: SIZE, offset }]
     case 'search': return ['search', { query, limit: 24, include_raw: true, ...(browseOnly && { include_titles: true }) }]
     case 'discover': return query ? ['discover', { query, limit: 12 }] : null
-    case 'passage': return ['read', { source_id: name, digest: route.digest, offset, limit: PASSAGE_SIZE }]
+    case 'passage': return null
     case 'compare': return ['compare', { problem: name, limit: 40 }]
     case 'differences': return ['list_disagreements', { limit: SIZE, offset }]
     case 'difference': return ['read_disagreement', { disagreement_id: name }]
-    case 'graph': return ['graph', { limit: 40, ...(query ? { query } : {}) }]
+    case 'graph': return ['graph', { limit: 100, ...(!query && route.mode !== 'evidence' && { overview: true }), ...(query ? { query } : {}) }]
     default: throw new Error('未知 Wiki 页面')
   }
 }
 
-function createWikiView(React, request, control, { browseOnly = false } = {}) {
+function createWikiView(React, request, control, { browseOnly = false, stylesInHead = false, collaboration } = {}) {
   const tabs = browseOnly ? { ...PRIMARY, hub: '研究课题' } : PRIMARY
-  const { createElement: h, useState, useRef, useEffect } = React
+  const { createElement: h, useState, useRef, useEffect, useLayoutEffect, useDeferredValue, useCallback } = React
   const box = (className, ...children) => h('div', { className }, ...children)
   const button = (label, onClick, className = 'rw-btn', extra = {}) =>
     h('button', { type: 'button', className, onClick, ...extra }, label)
   const badge = code => code ? h('span', { className: 'rw-badge', 'data-state': code }, STATE[code] || code) : null
   const empty = (title, detail) => box('rw-empty', h('h3', null, title), detail && h('p', null, detail))
   const section = (title, count) => h('h3', { className: 'rw-section-title' }, title, count != null && h('small', null, nf.format(count)))
+  const { requestKey, useRequest, read, useHoverPreview, TopSearch, Palette, Icon, Skeleton } = createWorkbench(React, request)
+  const { Graph, Paths } = createGraphViews(React)
+  const listeners = new Set()
+  function inform(update) { listeners.forEach(listener => listener(update)) }
+  const available = () => collaboration?.getCapabilities() || {}
+
+  async function share(text, kind) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('当前没有可附加的内容。')
+    const { message, context } = available()
+    if (kind === 'message' && message) {
+      await collaboration.sendMessage(text)
+      inform({ toast: '已发送到对话' })
+      return true
+    }
+    if (kind === 'context' && context) {
+      await collaboration.addContext(text)
+      inform({ toast: '已附加到对话上下文' })
+      return true
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(text)
+      inform({ toast: '已复制' })
+    } catch {
+      inform({ copy: text })
+    }
+    return true
+  }
+
+  const { Reader, Difference, Compare } = createReaderViews(React, { request: read, share, button, badge })
+
+  function ShareAction({ text, kind = 'context' }) {
+    const [capabilities, setCapabilities] = useState(available)
+    const [busy, setBusy] = useState(false)
+    useEffect(() => collaboration?.subscribe(() => setCapabilities(available())), [])
+    const title = kind === 'message' ? (capabilities.message ? '发送到对话执行' : '复制指令') :
+      (capabilities.context ? '附加到对话上下文' : '复制证据')
+    async function act() {
+      setBusy(true)
+      try { await share(text, kind) }
+      catch (error) { inform({ toast: error?.message || '当前对话无法接收内容。' }) }
+      finally { setBusy(false) }
+    }
+    return button(title, act, 'rw-btn', { disabled:busy })
+  }
+
+  function CopyDialog({ text, close }) {
+    const content = useRef()
+    useEffect(() => {
+      const previous = document.activeElement
+      content.current?.focus()
+      content.current?.select()
+      return () => { if (previous?.isConnected) previous.focus() }
+    }, [text])
+    return h('div', { className:'rw-overlay', onClick: e => { if (e.target === e.currentTarget) close() } },
+      h('section', { role:'dialog', 'aria-modal':true, 'aria-label':'复制内容', className:'rw-palette',
+        onKeyDown: e => { if (e.key === 'Escape') close() } },
+      h('header', null, h('h3', null, '复制内容'), button('关闭', close, 'rw-link')),
+      h('p', null, '宿主限制了自动复制。内容已选中，按 Ctrl/Cmd + C 复制。'),
+      h('textarea', { ref:content, value:text, readOnly:true, 'aria-label':'待复制的内容' })))
+  }
 
   function formEvents(onSubmit) {
     if (!browseOnly) return { onSubmit }
@@ -335,7 +1715,9 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
   }
 
   function ChatTaskPrompt({ label, text }) {
-    return h('details', null, h('summary', null, label), h('p', null, text))
+    return box('rw-chat-action',
+      h(ShareAction, { text, kind:'message' }),
+      h('details', null, h('summary', null, label), h('p', null, text)))
   }
 
   function SharedTaskPanel({ data, openDifferences }) {
@@ -360,169 +1742,108 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
         button('查看分歧记录', openDifferences, 'rw-link')))
   }
 
-  function originalPassage(data, route) {
-    const location = data.page_ranges?.map(range => range.page) || []
-    const text = Array.from(data.content)
-    const start = route.hitStart == null ? -1 : route.hitStart - data.offset
-    const hit = start >= 0 && route.hitText && text.slice(start, start + Array.from(route.hitText).length).join('') === route.hitText
-    const end = hit ? start + Array.from(route.hitText).length : start
-    return h(React.Fragment, null,
-      data.snapshot === 'published' && h('p', { className: 'rw-index-note', role: 'status' },
-        '这篇论文已有更新。这里显示检索时命中的旧版原文，重新搜索可查看新版。'),
-      h('p', { className: 'rw-meta' },
-      '原文字符 ' + nf.format(data.offset) + ' – ' + nf.format(data.end_offset) +
-      (location.length ? ' · PDF 第 ' + location.join('、') + ' 页' : '')),
-      h('blockquote', null, hit ? h(React.Fragment, null, text.slice(0, start).join(''),
-        h('mark', null, route.hitText), text.slice(end).join('')) : data.content))
-  }
-
-  function Graph({ data, navigate, route }) {
-    const [selected, select] = useState(null)
-    const [query, setQuery] = useState(route.query || '')
-    const [more, setMore] = useState(false)
-    const [compact, setCompact] = useState(true)
-    const [supportId, setSupportId] = useState(null)
-    const { nodes, edges } = compact ? compactGraph(data) : data
-    const byId = new Map(data.nodes.map(n => [n.id, n]))
-    const current = nodes.find(n => n.id === selected) || nodes.find(n => n.type === 'problem') || nodes[0]
-    const entryNodes = data.nodes.filter(n => n.type === 'entry')
-    const adjacent = new Map()
-    for (const edge of edges) {
-      if (edge.source === current?.id) adjacent.set(edge.target, edge)
-      if (edge.target === current?.id) adjacent.set(edge.source, edge)
-    }
-    const neighbors = [...adjacent.keys()].map(id => byId.get(id)).filter(Boolean)
-    if (compact) neighbors.sort((a, b) => adjacent.get(b.id).entryIds.length - adjacent.get(a.id).entryIds.length || a.label.localeCompare(b.label))
-    const displayed = neighbors.slice(0, more ? undefined : 10)
-    const evidenceIds = compact && adjacent.get(supportId)?.entryIds
-    const choose = id => { select(id); setMore(false); setSupportId(null) }
-    const changeMode = mode => { setCompact(mode); setMore(false); setSupportId(null) }
-    const open = node => {
-      if (node.type === 'disagreement') navigate({ screen: 'difference', name: node.disagreement_id, label: node.label })
-      else if (node.type === 'entry' || node.type === 'source') navigate({ screen: 'page', type: 'source', name: node.source_id, label: node.type === 'source' ? node.label : byId.get('source:' + node.source_id)?.label })
-      else navigate({ screen: 'page', type: node.type, name: node.label, label: node.label })
-    }
-    const nodeCaption = node => {
-      if (node.type !== 'entry') return node.label
-      const source = byId.get('source:' + node.source_id)?.label || node.source_id
-      return source + ' · ' + node.label
-    }
-    return h(React.Fragment, null,
-      h('form', { className: 'rw-inline-form', ...formEvents(e => { e.preventDefault(); navigate({ screen: 'graph', query: query.trim() }) }) },
-        h('input', { value: query, onChange: e => setQuery(e.target.value), 'aria-label': '筛选关系图', placeholder: '按研究问题、方法或来源筛选' }),
-        h('button', { className: 'rw-btn', type: 'submit' }, '筛选关系图')),
-      box('rw-chips', ...['problem','method'].map(type => button(TYPES[type] + '社区', () => navigate({ screen:'communities', type }), 'rw-chip', { key:type }))),
-      route.query && button('查看匹配概念的多跳证据路径', () => navigate({ screen:'paths', query:route.query }), 'rw-link'),
-      h('div', { className: 'rw-graph-mode', role: 'group', 'aria-label': '图谱显示方式' },
-        button('核心关系', () => changeMode(true), 'rw-chip', { 'aria-pressed': compact }),
-        button('完整证据图', () => changeMode(false), 'rw-chip', { 'aria-pressed': !compact })),
-      current ? h(React.Fragment, null,
-        h('label', { className: 'rw-node-select' }, '查看节点', h('select', { value: current.id, onChange: e => choose(e.target.value) },
-          nodes.map(n => h('option', { key: n.id, value: n.id }, TYPES[n.type] + ' · ' + nodeCaption(n))))),
-        box(compact ? 'rw-compact-graph' : 'rw-graph',
-          box('rw-origin', h('span', { className: 'rw-kicker' }, TYPES[current.type]), h('h3', null, nodeCaption(current)),
-            button(current.type === 'entry' ? '查看来源' : '打开详情', () => open(current), 'rw-link')),
-          compact && displayed.length > 0 && h('svg', { className: 'rw-branches', viewBox: '0 0 100 ' + displayed.length * 64,
-            preserveAspectRatio: 'none', 'aria-hidden': true, focusable: false }, displayed.map((node, i) => {
-              const start = displayed.length * 32, end = i * 64 + 32
-              return h('path', { key: node.id, d: 'M0 ' + start + ' C45 ' + start + ' 55 ' + end + ' 100 ' + end,
-                strokeWidth: Math.min(4, 1 + Math.log2(adjacent.get(node.id).entryIds.length)), vectorEffect: 'non-scaling-stroke' })
-            })),
-          box(compact ? 'rw-compact-neighbors' : 'rw-neighbors', ...displayed.map(n =>
-            h('div', { key: n.id, className: compact ? 'rw-compact-node' : undefined },
-              h('button', { className: 'rw-neighbor', onClick: () => choose(n.id), type: 'button', title: nodeCaption(n) },
-                h('span', { className: 'rw-type' }, TYPES[n.type]), h('span', null, nodeCaption(n)), h('span', { 'aria-hidden': true }, '›')),
-              compact && button(adjacent.get(n.id).entryIds.length + ' 条证据', () => setSupportId(supportId === n.id ? null : n.id), 'rw-count-link', {
-                'aria-label': '查看与' + nodeCaption(n) + '的关联证据', 'aria-expanded': supportId === n.id,
-              }))), compact && !displayed.length && h('small', null, '该节点暂无问题或方法关联。'))),
-        neighbors.length > 10 && button(more ? '收起' : '显示其余 ' + (neighbors.length - 10) + ' 项', () => setMore(!more), 'rw-link'),
-        evidenceIds && h('section', { 'aria-label': '关联证据' }, section('关联证据', evidenceIds.length), ...evidenceIds.map(id => {
-          const entry = byId.get(id)
-          return h('article', { className: 'rw-evidence', key: id }, h('h4', null, nodeCaption(entry)),
-            entry.evidence_page != null && h('small', null, 'PDF 第 ' + entry.evidence_page + ' 页' + (entry.evidence_page_verified === false ? '（待核）' : '')),
-            h('blockquote', null, entry.evidence), button('在完整证据图中查看', () => { changeMode(false); choose(id) }, 'rw-link'))
-        })),
-        current.type === 'entry' && box('rw-evidence', badge(current.review_status),
-          current.evidence_page != null && h('small', null, 'PDF 第 ' + current.evidence_page + ' 页' + (current.evidence_page_verified === false ? '（待核）' : '')),
-          current.evidence && h('blockquote', null, current.evidence),
-          current.evidence_truncated && h('small', null, '此处为引文节选。'),
-          current.condition && h('p', null, '实验条件　' + current.condition)),
-        h('p', { className: 'rw-meta' }, '本图含 ' + entryNodes.length + ' 条证据' + (data.truncated ? '，仅显示部分结果，可缩小筛选范围。' : '。'))
-      ) : empty('没有匹配的关系', '有已发布的证据后，可以在这里查看来源、问题和方法之间的联系。'))
-  }
-
-  function Paths({ data, open }) {
-    const [selected, setSelected] = useState(0)
-    const entry = data.entries[selected]
-    if (!entry) return empty('没有找到能回到原文的路径')
-    const nodes = new Map(data.nodes.map(n => [n.id, n]))
-    const community = entry.path.map(id => nodes.get(id)).find(n => ['community','domain'].includes(n?.type))
-    return h(React.Fragment, null,
-      box('rw-chips', ...data.entries.map((e, i) => button('路径 ' + (i + 1), () => setSelected(i), 'rw-chip',
-        { key: e.source_id + '/' + e.ordinal, 'aria-pressed': i === selected }))),
-      community && h('p', { className: 'rw-meta' }, '概念社区 · ' + community.label),
-      h('ol', { className: 'rw-path' }, entry.path.map((id, i) => {
-        const link = i > 0 && data.edges.find(e => (e.source === entry.path[i-1] && e.target === id) || (e.target === entry.path[i-1] && e.source === id))
-        return h('li', { key: id }, link && h('small', null, link.type + ' · '), nodes.get(id)?.label ?? id)
-      })),
-      h('blockquote', null, entry.evidence), button('查看原文', () => open(entry)))
-  }
-
   function WikiBrowser() {
     const [route, setRoute] = useState(initial)
     const [trail, setTrail] = useState([])
-    const [query, setQuery] = useState('')
     const [refresh, setRefresh] = useState(0)
-    const [response, setResponse] = useState(null)
-    const scroll = useRef(null)
-    const key = JSON.stringify([route, refresh])
+    const [palette, setPalette] = useState(false)
+    const [collapsed, setCollapsed] = useState(false)
+    const [width, setWidth] = useState(58)
+    const [copy, setCopy] = useState('')
+    const [toast, setToast] = useState('')
+    const [localDraft, setLocalDraft] = useState('')
+    const localFilter = useDeferredValue(localDraft.trim().toLocaleLowerCase())
+    const mainScroll = useRef(null)
+    const masterScroll = useRef(null)
+    const layout = useRef(null)
+    const scrollPositions = useRef(new Map())
+    const primaryRoutes = useRef(new Map())
+    const toastTimer = useRef()
+    const hover = useHoverPreview()
+    const key = requestKey(route)
+    const task = payload(route, browseOnly)
+    const { data, error, pending: busy } = useRequest(task, refresh)
+    const masterIndex = inspectorScreens.has(route.screen) ? trail.findLastIndex(r => masterScreens.has(r.screen)) : -1
+    const master = trail[masterIndex]
+    const masterKey = master ? requestKey(master) : ''
+    const { data: masterData, error: masterError } = useRequest(master && payload(master, browseOnly), refresh)
+    const hasMain = !!data || !task
+    const hasMaster = !!masterData || master?.screen === 'discover'
     useEffect(() => {
-      let live = true
-      const controller = new AbortController()
-      const task = payload(route, browseOnly)
-      if (!task) return
-      const [action, params] = task
-      Promise.resolve().then(() => request(action, params, controller.signal)).then(
-        data => { if (live) setResponse({ key, data }) },
-        err => { if (live) setResponse({ key, error: err?.message || String(err) }) },
-      )
-      if (scroll.current) scroll.current.scrollTop = 0
-      return () => { live = false; controller.abort() }
-    }, [key])
-    const idle = (route.screen === 'jobs' && !browseOnly) || (route.screen === 'discover' && !route.query)
-    const busy = !idle && response?.key !== key
-    const data = response?.key === key && response?.data
+      const handleKey = e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.isComposing) {
+          e.preventDefault()
+          setPalette(open => !open)
+        }
+      }
+      const handleShare = notice => {
+        if (notice.copy) setCopy(notice.copy)
+        if (notice.toast) {
+          setToast(notice.toast)
+          clearTimeout(toastTimer.current)
+          toastTimer.current = setTimeout(() => setToast(''), 2600)
+        }
+      }
+      document.addEventListener('keydown', handleKey)
+      listeners.add(handleShare)
+      return () => { document.removeEventListener('keydown', handleKey); listeners.delete(handleShare); clearTimeout(toastTimer.current) }
+    }, [])
+    useLayoutEffect(() => {
+      if (hasMain && mainScroll.current) mainScroll.current.scrollTop = scrollPositions.current.get(key) || 0
+      if (PRIMARY[route.screen]) primaryRoutes.current.set(route.screen,route)
+    }, [key, hasMain])
+    useLayoutEffect(() => {
+      if (hasMaster && masterScroll.current) masterScroll.current.scrollTop = scrollPositions.current.get(masterKey) || 0
+    }, [masterKey, hasMaster])
+    function remember(id, event) {
+      if (!id) return
+      const positions = scrollPositions.current
+      positions.set(id, event.currentTarget.scrollTop)
+      if (positions.size > 90) positions.delete(positions.keys().next().value)
+    }
     const pageDigest = data?.entries?.[0]?.digest || route.digest || data?.digest
     const navigate = (next, tab = false) => {
-      if (tab) { setTrail([]); setQuery('') }
-      else if (JSON.stringify(next) !== JSON.stringify(route)) setTrail(prev => [...prev, route])
+      if (tab) {
+        setTrail([])
+        next = primaryRoutes.current.get(next.screen) || next
+      } else if (requestKey(next) !== key) setTrail(prev => [...prev.slice(-17), route])
       setRoute(next)
     }
     const previous = () => { setRoute(trail.at(-1) || initial); setTrail(trail.slice(0, -1)) }
-    const source = row => {
+    const search = useCallback(q => navigate({ screen: 'search', query: q }), [key])
+    const showPalette = useCallback(() => setPalette(true), [])
+    const sourceRoute = row => {
       const pending = row.status === 'pending' && !row.published_digest && !row.pending_update
       const screen = pending ? (browseOnly ? 'passage' : 'progress') : 'page'
-      navigate({ screen, type: 'source', name: row.source_id, label: row.title || row.source_id,
-        ...(browseOnly && { digest: screen === 'page' ? row.published_digest || row.digest : row.digest }) })
+      return { screen, type: 'source', name: row.source_id, label: row.title || row.source_id,
+        ...(browseOnly && { digest: screen === 'page' ? row.published_digest || row.digest : row.digest }) }
     }
+    const source = row => navigate(sourceRoute(row))
     const topic = item => navigate({ screen: 'page', type: item.page_type, name: item.name, label: item.label })
-    const difference = row => navigate({ screen: 'difference', name: row.disagreement_id, label: row.title })
+    const differenceRoute = row => ({ screen:'difference', name:row.disagreement_id, label:row.title })
     const title = tabs[route.screen] || ({ search: '搜索结果', passage: route.label, page: data?.title || route.label || route.name, progress: route.label || route.name,
       compare: route.name, difference: route.label || '分歧记录', ledger: route.label, lint: '证据与页面巡检', card: route.label,
       examples: '写作范例', hybrid: '混合检索', sections: '来源目录', paths: '多跳证据路径', communities: route.name || '概念社区' })[route.screen]
-    const listRow = (id, category, label, meta, state, click) => h('button', { type: 'button', className: 'rw-row', key: id, onClick: click },
+    const listRow = (id, category, label, meta, state, click, target, selected = false) => h('button', {
+      type: 'button', className: 'rw-row', key: id, onClick: click, 'aria-current': selected ? 'true' : undefined,
+      ...hover(target && payload(target, browseOnly)),
+    },
       h('span', { className: 'rw-type' }, category), h('span', { className: 'rw-row-title' }, label, meta && h('small', null, meta)),
       badge(state), h('span', { className: 'rw-arrow', 'aria-hidden': true }, '›'))
-    const pages = () => {
-      const offset = route.offset || 0
-      if (!offset && data.next_offset == null) return null
+    const pageButtons = (focus, rows, update) => {
+      const offset = focus.offset || 0
+      if (!offset && rows.next_offset == null) return null
       return h('nav', { className: 'rw-pages', 'aria-label': '分页' },
-        button('上一页', () => setRoute({ ...route, offset: Math.max(0, offset - SIZE) }), 'rw-btn', { disabled: offset === 0 }),
+        button('上一页', () => update({ ...focus, offset: Math.max(0, offset - SIZE) }), 'rw-btn', { disabled: offset === 0 }),
         h('span', { className: 'rw-meta' }, '第 ' + (Math.floor(offset / SIZE) + 1) + ' 页'),
-        button('下一页', () => setRoute({ ...route, offset: data.next_offset }), 'rw-btn', { disabled: data.next_offset == null }))
+        button('下一页', () => update({ ...focus, offset: rows.next_offset }), 'rw-btn', { disabled: rows.next_offset == null }))
     }
-    const diffRows = records => records.map(row => listRow(row.disagreement_id, '分歧', row.title,
-      row.reference_count != null ? row.reference_count + ' 条证据' : '', row.effective_status, () => difference(row)))
+    const pages = () => pageButtons(route, data, setRoute)
+    const diffRows = (records, open = navigate) => records.map(row => {
+      const to = differenceRoute(row)
+      return listRow(row.disagreement_id, '分歧', row.title,
+        row.reference_count != null ? row.reference_count + ' 条证据' : '', row.effective_status, () => open(to), to, route.name === to.name)
+    })
     function evidenceCard(e) {
       const inSource = route.screen === 'page' && route.type === 'source'
       const location = []
@@ -538,7 +1859,14 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
         e.condition && h('p', null, '实验条件　' + e.condition),
         e.evidence && h('blockquote', null, e.evidence),
         location.length > 0 && h('small', null, location.join(' · ')),
-        browseOnly && e.source_id && e.evidence_start != null && button('查看引文原文', () => openAnchor(e), 'rw-link'),
+        box('rw-evidence-actions',
+          e.source_id && e.evidence_start != null && button('查看引文原文', () => openAnchor(e), 'rw-link'),
+          e.evidence && h(ShareAction, { text: [
+            e.title || (inSource ? data?.title : '') || e.source_id,
+            location.join(' · '),
+            e.claim,
+            '原文：' + e.evidence,
+          ].filter(Boolean).join('\n') })),
         (e.evidence_truncated || e.evidence_length > [...(e.evidence || '')].length) && h('small', null, '当前展示引文节选。'),
         e.interpretation && h('p', null, '解读　' + e.interpretation),
         e.review_reason && h('details', null, h('summary', null, (({ model: '模型', human: '人工' })[e.reviewer] || '') + '复核依据'), h('p', null, e.review_reason)))
@@ -546,6 +1874,55 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
     const openAnchor = e => navigate({ screen: 'passage', name: e.source_id, label: e.title || e.source_id,
       digest: e.digest, offset: Math.max(0, (e.evidence_start ?? e.start ?? 0) - 90),
       hitStart: e.evidence_start ?? e.start, hitText: e.evidence_quote || e.evidence || e.quote })
+
+    const choices = (entries, value, change, label) => h('div', { className: 'rw-filter-group', role: 'group', 'aria-label': label },
+      ...entries.map(([id, caption]) => button(caption, () => change(id), 'rw-chip', { key:id, 'aria-pressed':value === id })))
+    function sourceFilters(focus, setFocus, rows) {
+      const change = (field, value) => setFocus({ ...focus, [field]:value || undefined, offset:0 })
+      return box('rw-filters',
+        choices([['','全部类型'], ...['paper','note','chat','trajectory','exemplar'].map(k => [k,TYPES[k]])],
+          focus.kind || '', value => change('kind', value), '资料类型'),
+        choices([['','全部状态'], ...['ready','pending','pending_update','needs_review'].map(k => [k,STATE[k]])],
+          focus.state || '', value => change('state', value), '资料状态'),
+        box('rw-filter-head',
+          h('input', { type:'search', value:localDraft, 'aria-label':'筛选本页资料', placeholder:'筛选本页标题',
+            onChange:e => setLocalDraft(e.target.value) }),
+          h('select', { 'aria-label':'资料排序', value:focus.sort || 'recent', onChange:e => change('sort', e.target.value) },
+            h('option',{value:'recent'},'最近更新'), h('option',{value:'title'},'按标题'), h('option',{value:'evidence'},'按证据数')),
+          rows?.matching_count != null && h('small', null, nf.format(rows.matching_count) + ' 份匹配')))
+    }
+    function sourcesList(rows, open) {
+      const matching = rows.filter(row => !localFilter || row.title?.toLocaleLowerCase().includes(localFilter))
+      return matching.length ? box('rw-list', ...matching.map(row => {
+        const to = sourceRoute(row)
+        return listRow(row.source_id, TYPES[row.kind], row.title, nf.format(row.entry_count || 0) + ' 条证据',
+          row.pending_update ? 'pending_update' : row.status, () => open(to), to, route.name === to.name)
+      })) : empty(rows.length ? '本页没有匹配标题' : '没有符合筛选条件的资料')
+    }
+    const openFromMaster = next => {
+      if (inspectorScreens.has(next.screen)) {
+        setTrail(trail.slice(0, masterIndex + 1))
+        setRoute(next)
+      } else navigate(next)
+    }
+    const updateMaster = next => setTrail(prev => prev.map((item,i) => i === masterIndex ? next : item))
+    function masterContent() {
+      if (!masterData) return masterError ? empty('资料列表暂不可用', masterError) : h(Skeleton, { route:master })
+      if (master.screen === 'sources') return h(React.Fragment, null,
+        sourceFilters(master, updateMaster, masterData), sourcesList(masterData.sources, openFromMaster),
+        pageButtons(master, masterData, updateMaster))
+      if (master.screen === 'differences') return h(React.Fragment, null,
+        box('rw-list', ...diffRows(masterData.disagreements, openFromMaster)), pageButtons(master, masterData, updateMaster))
+      const entries = masterData.papers || masterData.hits ||
+        (masterData.summaries || []).concat(masterData.title_hits || [])
+      const unique = new Map(entries.map(e => [e.source_id,e]))
+      if (!unique.size) return empty('此列表没有可预览的资料')
+      return box('rw-list', ...Array.from(unique.values(), row => {
+        const to = sourceRoute(row)
+        return listRow(row.source_id, TYPES[row.kind] || '论文', row.title, row.passage || row.summary, row.status,
+          () => openFromMaster(to), to, route.name === to.name)
+      }))
+    }
     function content() {
       switch (route.screen) {
         case 'jobs': return h(SharedTaskPanel, { data, openDifferences: () => navigate({ screen: 'differences', offset: 0 }) })
@@ -576,28 +1953,14 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
           c.canonical || c.community, route.name ? c.finding_count+' 条证据' : c.label_count+' 个概念 · '+c.domain,'',
           () => navigate(route.name ? {screen:'paths',query:c.canonical} : {screen:'communities',type:route.type,name:c.community}))),
           !data.items.length && empty('尚未建立概念社区','在可写会话中让研究经验库为研究问题或方法建立概念社区。'), pages())
-        case 'paths': return h(Paths,{key, data,open:openAnchor})
+        case 'paths': return h(Paths,{key, data,open:openAnchor,navigate,route})
         case 'hybrid': return h(React.Fragment,null,h('p',{className:'rw-meta'},data.channels.join(' · ')),data.detail && h('p',null,data.detail),
           ...data.hits.map((r,i)=>listRow(i,TYPES[r.kind],r.title,r.passage?.slice(0,320),'',()=>r.evidence_start!=null?openAnchor(r):source(r))),!data.hits.length && empty('没有找到匹配证据'))
-        case 'passage': {
-          if (!browseOnly) return originalPassage(data, route)
-          const slice = offset => setRoute({ ...route, digest: data.digest, offset })
-          return h(React.Fragment, null,
-            box('rw-chips', button('来源目录', () => navigate({ screen: 'sections', name: route.name, digest: data.digest }), 'rw-chip'),
-              button('提炼进度', () => navigate({ screen: 'progress', name: route.name, label: route.label }), 'rw-chip'),
-              data.snapshot === 'published' && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.label}), 'rw-chip')),
-            originalPassage(data, route),
-            h('nav', { className: 'rw-pages', 'aria-label': '原文分页' },
-              button('上一段', () => slice(Math.max(0, data.offset - PASSAGE_SIZE)), 'rw-btn', { disabled: data.offset === 0 }),
-              h('span', { className: 'rw-meta' }, '共 ' + nf.format(data.total_length) + ' 个字符'),
-              button('下一段', () => slice(data.next_offset), 'rw-btn', { disabled: data.next_offset == null })))
-        }
         case 'sources': return h(React.Fragment, null,
           box('rw-counts', h('span', null, '已发布 ', h('b', null, nf.format(data.counts.ready))),
             h('span', null, '待提炼 ', h('b', null, nf.format(data.counts.pending)))),
-          data.sources.length ? box('rw-list', ...data.sources.map(row => listRow(row.source_id, TYPES[row.kind], row.title,
-            nf.format(row.entry_count) + ' 条证据', row.pending_update ? 'pending_update' : row.status, () => source(row))))
-            : empty('经验库里还没有资料', browseOnly ? '在对话中让研究经验库保存一份资料，再刷新本页。' : '在 Harness 对话中导入论文文件夹，或保存一段问答，再刷新本页。'), pages())
+          (data.counts.ready || data.counts.pending || route.kind || route.state) ? sourcesList(data.sources, navigate) :
+            empty('经验库里还没有资料', '在对话中导入论文，或保存一段问答，再刷新本页。'), pages())
         case 'progress': return h(React.Fragment, null,
           box('rw-article-head', badge(data.status), h('span', { className: 'rw-meta' }, nf.format(data.covered_chars) + ' / ' + nf.format(data.total_length) + ' 个字符已提炼')),
           h('progress', { value: data.covered_chars, max: Math.max(1, data.total_length), 'aria-label': '提炼进度' }),
@@ -610,18 +1973,17 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
             data.pending_update && badge('pending_update'),
             route.type === 'problem' && button('对照各来源证据', () => navigate({ screen: 'compare', name: route.name }), 'rw-link')),
           !browseOnly && route.type === 'problem' && h(AnalyzeButton, { key: route.name, problem: route.name, onResult: () => setRefresh(n => n + 1) }),
-          browseOnly && route.type === 'source' && (!data.pending_update || pageDigest) && button(data.pending_update ? '阅读已发布原文' : '阅读来源原文', () => navigate({screen:'passage', name:route.name, digest:pageDigest, label:data.title || route.name}), 'rw-link'),
-          browseOnly && route.type === 'source' && data.pending_update && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.name}), 'rw-link'),
-          route.type === 'source' && button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:browseOnly ? pageDigest : data.digest }), 'rw-link'),
+          route.type === 'source' && box('rw-evidence-actions',
+            (!data.pending_update || pageDigest) && button(data.pending_update ? '阅读已发布原文' : '阅读来源原文', () => navigate({screen:'passage', name:route.name, digest:pageDigest, label:data.title || route.name})),
+            data.pending_update && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.name}), 'rw-link'),
+            button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:pageDigest, label:data.title || route.label }), 'rw-link')),
           data.summary && h(React.Fragment, null, section('摘要'), h('p', { className: 'rw-reason' }, data.summary)),
           section('证据', data.entry_count),
           data.entries.length ? data.entries.map(evidenceCard) : empty('暂无证据条目', data.no_findings_reason),
           data.related_pages.length > 0 && h(React.Fragment, null, section('关联页面'),
             box('rw-chips', ...data.related_pages.map(r => button(TYPES[r.page_type] + ' · ' + r.label, () => topic(r), 'rw-chip', { key: r.page_type + r.name })))),
           data.disagreements?.length > 0 && h(React.Fragment, null, section('关联分歧'), box('rw-list', ...diffRows(data.disagreements))), pages())
-        case 'compare': return h(React.Fragment, null,
-          h('p', { className: 'rw-meta' }, '关联 ' + data.source_count + ' 个来源 · 此页列出 ' + data.entries.length + ' 条证据' + (data.truncated ? '（部分结果）' : '')),
-          data.entries.length ? data.entries.map(evidenceCard) : empty('暂无可对照的证据'))
+        case 'compare': return h(Compare, { data, route, openAnchor, evidenceCard, source })
         case 'search': {
           const titles = data.title_hits || []
           const found = titles.length + data.entries.length + data.summaries.length + (data.raw_hits?.length || 0)
@@ -633,7 +1995,7 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
               box('rw-list', ...titles.map(r => listRow(r.source_id, TYPES[r.kind], r.title, '', r.status, () =>
                 navigate({ screen: 'passage', name: r.source_id, label: r.title, digest: r.digest }))))),
             data.summaries.length > 0 && h(React.Fragment, null, section('来源摘要', data.summaries.length),
-              box('rw-list', ...data.summaries.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.summary, r.pending_update ? 'pending_update' : '', () => source(r))))),
+              box('rw-list', ...data.summaries.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.summary, r.pending_update ? 'pending_update' : '', () => source(r), sourceRoute(r))))),
             data.entries.length > 0 && h(React.Fragment, null, section('证据', data.entries.length), ...data.entries.map(evidenceCard)),
             data.raw_hits?.length > 0 && h(React.Fragment, null, section('原文命中', data.raw_hits.length),
               box('rw-list', ...data.raw_hits.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.passage, r.status, () =>
@@ -642,47 +2004,97 @@ function createWikiView(React, request, control, { browseOnly = false } = {}) {
           button('打开论文分歧扫描任务', () => navigate({ screen: 'jobs' }), 'rw-link'),
           data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
             : empty('还没有分歧记录', '扫描已发布论文，找出值得对照的结果。'), pages())
-        case 'difference': return h(React.Fragment, null,
-          box('rw-article-head', badge(data.effective_status), data.stale && h('span', { className: 'rw-meta' }, '原判定为' + STATE[data.status])),
-          h('p', { className: 'rw-reason' }, data.reason),
-          Object.keys(data.conditions || {}).length > 0 && h(React.Fragment, null, section('可比条件'), h('dl', { className: 'rw-conditions' },
-            Object.entries(data.conditions).map(([k, v]) => h('div', { key: k },
-              h('dt', null, ({ dataset_or_task: '数据或任务', metric: '指标', baseline: '基线', budget: '预算' })[k]),
-              h('dd', null, ({ match: '可比', different: '不同', unknown: '未知', not_applicable: '不适用' })[v.assessment] + ' · ' + v.detail))))),
-          section('双方证据', data.entries.length), ...data.entries.map(ref => h('div', { key: JSON.stringify([ref.source_id, ref.ordinal]), className: 'rw-reference' },
-            h('small', { className: 'rw-meta' }, ({ positive: '正向', negative: '反向', neutral: '中性', unclear: '方向待定' })[ref.direction] +
-              (ref.issue ? ' · ' + ({ source_updated: '来源已有更新', evidence_review_downgraded: '证据需重新评估', entry_missing: '原条目已不可用', entry_changed: '原条目已变化' })[ref.issue] : '')),
-            ref.entry ? evidenceCard(ref.entry) : h('p', null, ref.source_id + ' · 引用版本 ' + ref.digest.slice(0, 12)))))
-        case 'graph': return h(Graph, { key, data, navigate, route })
+        case 'difference': return h(Difference, { data, route, openAnchor, evidenceCard, source })
+        case 'graph': return h(Graph, { key, data, navigate, route, open:openAnchor })
       }
     }
     const active = PRIMARY[route.screen] ? route.screen : route.screen === 'difference' ? 'differences' :
       [...trail].reverse().find(r => PRIMARY[r.screen])?.screen || 'sources'
-    return h('section', { className: 'rw-view', 'aria-label': '研究经验库', ref: scroll },
-      h('style', null, wikiStyles),
-      box('rw-wrap', h('header', { className: 'rw-header' },
-        box('rw-brand', h('span', { className: 'rw-mark', 'aria-hidden': true }), h('h1', null, '研究经验库')),
-        route.screen !== 'discover' && h('form', { className: 'rw-search', role: 'search', ...formEvents(e => { e.preventDefault(); if (query.trim()) navigate({ screen: 'search', query: query.trim() }) }) },
-          h('input', { type: 'search', 'aria-label': '搜索经验库', placeholder: '搜索问题、方法或原文', value: query, onChange: e => setQuery(e.target.value) }),
-          h('button', { className: 'rw-btn', type: 'submit', disabled: !query.trim() }, '搜索'))),
-      h('nav', { className: 'rw-tabs', 'aria-label': '经验库导航' }, Object.entries(tabs).map(([id, label]) =>
-        button(label, () => navigate({ screen: id, offset: 0 }, true), 'rw-tab', { key: id, 'aria-current': active === id ? 'page' : undefined }))),
-      h('main', { className: 'rw-main', 'aria-busy': busy },
-        trail.length > 0 && button('‹ 返回', previous, 'rw-link rw-back'),
-        box('rw-heading', h('h2', null, title), !idle && route.screen !== 'discover' && button('刷新', () => setRefresh(prev => prev + 1), 'rw-link')),
-        route.screen === 'jobs' && !browseOnly ? h(BatchPanel, { openDifferences: () => navigate({ screen: 'differences', offset: 0 }) }) : route.screen === 'discover' ? h(Discovery, { query: route.query, data, busy, error: !idle && !busy && response?.error,
-          openJobs: () => navigate({ screen: 'jobs' }),
-          submit: question => question === route.query ? setRefresh(prev => prev + 1) : navigate({ screen: 'discover', query: question }),
-          retry: () => setRefresh(prev => prev + 1),
-          openPaper: paper => navigate({ screen: 'passage', name: paper.source_id, label: paper.title, digest: paper.digest,
-            offset: Math.max(0, (paper.evidence_start ?? 0) - 180), hitStart: paper.evidence_start, hitText: paper.passage }) }) :
-        busy ? h('p', { role: 'status', className: 'rw-notice' }, '正在读取本地经验库…') :
-        response?.error ? box('rw-empty', h('h3', { role: 'alert' }, '读取失败'), h('p', null, response.error),
-          route.screen === 'passage' && h('p', null, '如果论文已更新或移除，请返回并重新检索。'),
-          button('重试', () => setRefresh(prev => prev + 1))) : data && content())))
+    const refreshData = () => setRefresh(n => n + 1)
+    const crumbs = trail.slice(-3)
+    const labels = { search:'搜索结果', hybrid:'混合检索', sections:'来源目录', paths:'多跳证据路径' }
+    const routeLabel = target => tabs[target.screen] || target.label || labels[target.screen] || target.name
+    const split = !!master
+    const navItems = Object.entries(tabs).map(([screen,label]) => ({ label, route:{ screen, offset:0 } }))
+    const paletteSources = (data?.sources || masterData?.sources || []).map(row => ({ label:row.title, route:sourceRoute(row) }))
+    function resize(event) {
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+      const bounds = layout.current.getBoundingClientRect()
+      if (bounds.width) setWidth(Math.round(Math.max(38,Math.min(74,(bounds.right-event.clientX)/bounds.width*100))))
+    }
+    const separator = h('div', {
+      className:'rw-resize', role:'separator', tabIndex:0, 'aria-orientation':'vertical', 'aria-label':'调整详情宽度',
+      'aria-valuemin':38,'aria-valuemax':74,'aria-valuenow':width,
+      onPointerDown:e => { e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId) },
+      onPointerMove:resize,
+      onKeyDown:e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+        e.preventDefault()
+        setWidth(n => Math.max(38,Math.min(74,n+(e.key === 'ArrowLeft'? 3 : -3))))
+      },
+    })
+    let main
+    if (route.screen === 'passage') {
+      main = h(Reader, { key, route, navigate })
+    } else if (route.screen === 'jobs' && !browseOnly) {
+      main = h(BatchPanel, { openDifferences:() => navigate({ screen:'differences', offset:0 }) })
+    } else if (route.screen === 'discover') {
+      main = h(Discovery, { query:route.query, data, busy, error,
+        openJobs:() => navigate({screen:'jobs'}),
+        submit:question => question === route.query ? refreshData() : navigate({ screen:'discover', query:question }),
+        retry:refreshData,
+        openPaper:paper => navigate({ screen:'passage', name:paper.source_id, label:paper.title, digest:paper.digest,
+          offset:Math.max(0,(paper.evidence_start ?? 0)-180), hitStart:paper.evidence_start, hitText:paper.passage }),
+      })
+    } else if (busy) {
+      main = h(Skeleton, { route })
+    } else if (error && !data) {
+      main = box('rw-empty', h('h3', { role:'alert' }, '读取失败'), h('p', null, error), button('重试', refreshData))
+    } else if (data) {
+      main = h(React.Fragment, null, error && h('p', { className:'rw-index-note', role:'status' }, '刷新失败，仍显示上次读取的内容。'),
+        content())
+    }
+    return h('section', { className:'rw-view', 'aria-label':'研究经验库', 'data-collapsed':collapsed },
+      !stylesInHead && h('style', null, allStyles),
+      h('header', { className:'rw-header' },
+        box('rw-brand', button(collapsed ? '展开导航' : '折叠导航', () => setCollapsed(v => !v), 'rw-nav-toggle', {
+          'aria-label':collapsed ? '展开导航' : '折叠导航', 'aria-expanded':!collapsed }),
+        h('span', { className:'rw-mark','aria-hidden':true }), h('h1', null, '研究经验库')),
+        h(TopSearch, { formEvents, onSearch:search, onPalette:showPalette })),
+      h('div', { className:'rw-workspace' },
+        h('nav', { className:'rw-tabs', 'aria-label':'经验库导航' }, navItems.map(({route:to,label}) =>
+          button(h(React.Fragment, null, h(Icon,{name:to.screen}), h('span',null,label)), () => navigate(to,true),
+            'rw-tab', { key:to.screen, 'aria-label':label, title:label, 'aria-current':active === to.screen ? 'page' : undefined }))),
+        h('div', { className:'rw-content', ref:layout, 'data-split':split, style:{'--rw-inspector-width':width + '%'} },
+          split && h('aside', { className:'rw-pane rw-master', 'aria-label':'保留列表', ref:masterScroll,
+            onScroll:e => remember(masterKey,e) },
+            h('div', {className:'rw-main'}, h('h2',{className:'rw-master-title'},routeLabel(master)), masterContent())),
+          split && separator,
+          h('main', { className:split ? 'rw-pane rw-inspector' : 'rw-pane', 'aria-busy':busy, ref:mainScroll,
+            onScroll:e => remember(key,e) },
+            h('div', { className:'rw-main', 'data-screen':route.screen },
+              trail.length > 0 && h('nav',{ className:'rw-crumbs', 'aria-label':'页面路径' },
+                button('‹ 返回', previous, 'rw-link rw-back'),
+                ...crumbs.map((item,i) => h('span',{ key:requestKey(item)+i },
+                  h('span',{'aria-hidden':true},' / '),
+                  button(routeLabel(item), () => {
+                    const absolute = trail.length - crumbs.length + i
+                    setRoute(item); setTrail(trail.slice(0,absolute))
+                  }, 'rw-link'))),
+                h('span',{ 'aria-current':'page' },' / ' + (title || '原文'))),
+              box('rw-heading', h('h2',null,title || '原文'), !!task && route.screen !== 'discover' && button('刷新',refreshData,'rw-link')),
+              route.screen === 'sources' && sourceFilters(route, setRoute, data),
+              main)))),
+      palette && h(Palette, { close:() => setPalette(false), routes:navItems, preview:paletteSources,
+        select:next => { setPalette(false); navigate(next, !next.query && !!PRIMARY[next.screen]) } }),
+      copy && h(CopyDialog,{text:copy,close:() => setCopy('')}),
+      toast && h('div',{ className:'rw-toast', role:'status' },toast))
   }
   return WikiBrowser
 }
+return {createWikiView}
+})()
+clientModules.index = (() => {
 // The browser build wraps this factory in the Harness client module loader.
 function createResearchWikiClient(React, createWikiView) {
   const panelId = 'research-wiki'
@@ -720,6 +2132,8 @@ function createResearchWikiClient(React, createWikiView) {
 
   return { inject: ['slots', 'connection', 'uiSession'], apply }
 }
-    return createResearchWikiClient(require('react'), createWikiView)
+return {createResearchWikiClient}
+})()
+    return clientModules.index.createResearchWikiClient(require('react'), clientModules.view.createWikiView)
   },
 })

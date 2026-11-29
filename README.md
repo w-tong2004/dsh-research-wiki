@@ -8,17 +8,17 @@
 
 | 客户端 | 安装包 | 安装后从哪打开 |
 | --- | --- | --- |
-| DeepSeek Harness（DSH） | [0.7.0 · TGZ](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.7.0/dsh-research-wiki-0.7.0.tgz) | 左侧 **研究经验库** |
-| Codex | [0.7.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.7.0/research-wiki-codex-0.7.0.zip) | 左侧 **…（探索）→ 研究经验库 → 图钉**，固定后可直接打开 |
-| Antigravity（反重力） | [0.7.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.7.0/research-wiki-antigravity-0.7.0.zip) | 左侧 **Plugins → 研究经验库** |
+| DeepSeek Harness（DSH） | [0.8.0 · TGZ](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.8.0/dsh-research-wiki-0.8.0.tgz) | 左侧 **研究经验库** |
+| Codex | [0.8.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.8.0/research-wiki-codex-0.8.0.zip) | 左侧 **…（探索）→ 研究经验库 → 图钉**，固定后可直接打开 |
+| Antigravity（反重力） | [0.8.0 · ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.8.0/research-wiki-antigravity-0.8.0.zip) | 左侧 **Plugins → 研究经验库** |
 
-三个客户端统一使用版本号 **0.7.0**。按正在使用的客户端选一个安装包。[本次发布](https://github.com/w-tong2004/dsh-research-wiki/releases/tag/v0.7.0) · [历史发布](https://github.com/w-tong2004/dsh-research-wiki/releases)
+三个客户端统一使用版本号 **0.8.0**。按正在使用的客户端选一个安装包。[本次发布](https://github.com/w-tong2004/dsh-research-wiki/releases/tag/v0.8.0) · [历史发布](https://github.com/w-tong2004/dsh-research-wiki/releases)
 
 ### DeepSeek Harness
 
 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。在 DSH 中点 **插件 → 添加插件**，选择下载的 `.tgz` 并启用，然后点左侧 **研究经验库**。有现成的资料可以直接搜索。也可以在可写对话中导入一份 Markdown，再到「资料」里核对。
 
-[DSH 安装、论文导入、批量提炼和语义检索](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.7.0/docs/deepseek-harness.md)
+[DSH 安装、论文导入、批量提炼和语义检索](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/docs/deepseek-harness.md)
 
 ### Codex
 
@@ -31,7 +31,7 @@ codex plugin add research-wiki@research-wiki-local
 
 在桌面版左侧点 **…（探索）**，找到「研究经验库」，悬停后点右侧图钉。也可以在新对话中说“打开研究经验库”。
 
-[Codex 安装、升级、侧栏固定和工具说明](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.7.0/ports/codex/README.md)
+[Codex 安装、升级、侧栏固定和工具说明](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/ports/codex/README.md)
 
 ### Antigravity（反重力）
 
@@ -41,13 +41,15 @@ codex plugin add research-wiki@research-wiki-local
 2. 退出 Antigravity。把整个文件夹放到 `%USERPROFILE%\.gemini\config\plugins\`。从旧版升级时覆盖同名插件文件。
 3. 用平时的快捷方式重开 Antigravity，展开左侧 **Plugins**，点击 **研究经验库**。
 
-[Antigravity 项目内安装、CLI 安装和侧栏排查](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.7.0/ports/antigravity/README.md)
+[Antigravity 项目内安装、CLI 安装和侧栏排查](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/ports/antigravity/README.md)
 
-## 打开后可以做什么
+## 使用研究工作台
 
-- **看资料和原文。** 在「资料」点一篇论文。待提炼的论文可先看原文。已发布的论文可查看证据，再点「阅读来源原文」。用「上一段」和「下一段」翻阅。
-- **找已有研究。** 在搜索框输入标题或记得的原文短语。用 DSH 的「找相关论文」按问题检索，或在「关系图」查看已经提炼出的证据关联。
-- **看任务进度。** 在任一客户端点「任务」，查看待提炼资料、失败记录数、索引覆盖和论文分歧扫描进度。Codex 和反重力的任务页提供对话指令，可在可写对话里继续处理。DSH 可以从任务面板启动或暂停后台任务。每篇论文的分歧扫描进度都保存在共用库，换客户端也能续跑。
+- **浏览和筛选。** 从「资料」按类型或处理状态筛选。宽屏可边浏览列表边看详情，窄屏自动改用单栏。按 **Ctrl+K** 或 **⌘K** 打开检索面板，在关键词、找相关论文和混合检索间切换。
+- **连读原文。** 点「阅读来源原文」，滚动时按需加载相邻段落。章节目录可以直接跳到原文，证据摘录可高亮对应位置。
+- **核对分歧。** 从「研究分歧」查看双方证据和实验条件矩阵。多来源对照支持按方法和复核状态筛选。
+- **探索关系图。** 「全库概览」展示已发布来源和主要研究问题、方法的联系，可缩放、平移、搜索节点，也可进入证据图查看具体出处。多跳证据路径按节点关系分层展示。
+- **看任务进度。** 「任务」显示待提炼资料、失败记录、索引和分歧扫描进度。支持对话联动的面板可直接发送任务指令，其他面板提供复制按钮。DSH 还可在这里启动或暂停后台任务。
 - **保存和更新经验。** 在任一客户端的可写对话里说“把我选中的这段笔记登记到研究经验库，给我来源编号”。之后用同一个编号更新，或删除明确指定的资料。
 
 ## 共用资料库与隐私
@@ -56,7 +58,7 @@ codex plugin add research-wiki@research-wiki-local
 
 安装包只包含插件代码、界面和文档。资料、索引和提炼进度保存在本机。浏览资料、读原文和关键词搜索可以本地完成。发到对话里的摘录，以及交给模型提炼或复核的内容，会进入所选模型的上下文。
 
-[共享路径、迁移备份、文件导入与跨端核验](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.7.0/docs/shared-library.md)
+[共享路径、迁移备份、文件导入与跨端核验](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/docs/shared-library.md)
 
 ## 源码与开发
 
@@ -67,6 +69,6 @@ codex plugin add research-wiki@research-wiki-local
 | `ports/` | Codex、Antigravity 的 MCP 服务与资料浏览界面 |
 | `docs/` | 用户指南和开发说明 |
 
-DSH 从仓库根目录的 `package.json` 与 `index.mjs` 加载插件。构建安装包、运行测试或修改客户端界面时，请先看开发与构建指南。[开发与构建指南](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.7.0/docs/development.md)
+DSH 从仓库根目录的 `package.json` 与 `index.mjs` 加载插件。构建安装包、运行测试或修改客户端界面时，请先看开发与构建指南。[开发与构建指南](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.8.0/docs/development.md)
 
 反馈问题时可以提供客户端版本、插件版本、操作步骤和脱敏后的报错。[GitHub Issues](https://github.com/w-tong2004/dsh-research-wiki/issues)

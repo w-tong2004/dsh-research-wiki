@@ -59,7 +59,9 @@ const descriptions = {
 }
 const actions = {
   wiki_query: {
-    status: op('List documents and extraction counts.', rows),
+    status: op('List documents and extraction counts with optional kind, state and sort.', {
+      ...rows, kind, state: choice('ready','pending','pending_update','needs_review'), sort: choice('recent','title','evidence'),
+    }),
     job_status: op('Read shared extraction, indexing and disagreement scan progress. Live task state belongs to the host running it.'),
     extraction_targets: op('List pending sources for manual extraction. Set retry=true to select saved failures instead.', {
       retry: bool, limit: integer(1, 16),
@@ -71,7 +73,7 @@ const actions = {
     progress: op('Inspect a source and its first uncovered character offset.', { source_id: id, ...rows, include_entries: bool }, ['source_id']),
     sections: op('Read the document outline and bibliography.', revision, ['source_id']),
     page: op('Open an evidence-backed page.', { page_type: choice('source','problem','method','gap','claim'), name: id, ...rows, include_entries: bool }, ['page_type','name']),
-    graph: op('Return graph nodes and edges.', { query, limit }),
+    graph: op('Return evidence graph nodes and edges. Set overview=true for a compact index of published sources and their evidence links.', { query, limit, overview: bool }),
     paths: op('Find paths from a research question to its evidence.', { query, limit }, ['query']),
     communities: op('List communities or members of a community.', { label_type, community: id, ...rows }),
     compare: op('Compare findings and conditions for a research problem.', { problem: query, method: query, limit, papers_only: bool }, ['problem']),

@@ -31,6 +31,7 @@ const ordinal = integer('Zero-based published evidence ordinal.', 0)
 const digest = text('Exact source revision digest.')
 const limit = integer('Positive result limit. Omit for the default.')
 const query = text('Keywords, research problem, method, or other topic to look up.')
+const graphArgs = { query, limit, overview: flag('Return the compact overview of published sources and evidence links.') }
 const kind = { type: 'string', enum: ['paper', 'chat', 'note', 'trajectory', 'exemplar'] }
 const entry = object({
   problem: text('Research problem or question addressed by this item.'),
@@ -133,8 +134,7 @@ const tools = {
   graph: {
     description: 'View typed wiki connections among source, research problem, method, and findings. Shared graph connections are associations. Only provide an output_path if the user requests an HTML export.',
     args: object({
-      query,
-      limit,
+      ...graphArgs,
       output_path: text('Optional absolute path to a new .html file. Parent directory must exist.'),
     }),
   },
@@ -145,7 +145,8 @@ const tools = {
   },
   status: {
     description: 'Inspect the local wiki library and list sources, including pending extractions. Use pagination to inspect additional sources.',
-    args: object({ offset, limit }),
+    args: object({ offset, limit, kind,
+      state: choice('ready', 'pending', 'pending_update', 'needs_review'), sort: choice('recent', 'title', 'evidence') }),
   },
   compare: {
     description: 'Compare source-backed findings for one research problem and optional method. Preserve differences in data, budget, baselines, and metrics. For unsupported or incompatible comparisons, say what evidence would be needed.',
@@ -256,7 +257,7 @@ const browserViews = new Map([
   ['ccfa_exemplar', object({ query, limit })],
   ['status', tools.status.args], ['page', tools.page.args], ['progress', tools.progress.args],
   ['discover', tools.discover.args], ['read', tools.read.args],
-  ['search', tools.search.args], ['compare', tools.compare.args], ['graph', object({ query, limit })],
+  ['search', tools.search.args], ['compare', tools.compare.args], ['graph', object(graphArgs)],
   ['list_disagreements', object({ query, limit, offset })],
   ['read_disagreement', object({ disagreement_id: text('Disagreement ID.') }, ['disagreement_id'])],
 ])
