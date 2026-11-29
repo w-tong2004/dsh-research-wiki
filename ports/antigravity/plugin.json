@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "research-wiki",
   "displayName": "研究经验库",
-  "version": "0.2.0",
+  "version": "0.6.1",
   "description": "从左侧 Plugins 打开本机研究经验库，浏览资料、搜索原文和查看关系图。也可在对话中整理选定的笔记、课题和实验经验。",
   "suggestedPrompts": [
     "打开研究经验库。",

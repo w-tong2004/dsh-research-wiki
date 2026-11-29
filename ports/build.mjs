@@ -2,11 +2,13 @@ import { cp, mkdir, readFile, readdir, writeFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import project from '../package.json' with { type: 'json' }
 import { buildBrowserHtml } from './browser/build.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const core = dirname(here)
 const output = resolve(process.argv[2] || join(core, 'dist', 'local-ports'))
+const hosts = ['codex', 'antigravity']
 const storeModules = `auto_disagreements batch cancellation ccfa_audit ccfa_builtin embedding evidence experience extraction
 files graph_search grounding hybrid_index hybrid_search keyword_index knowledge library ontology pdf_ast revisions
 semantic trajectory vector_search wiki_compiler`.split(/\s+/)
@@ -15,13 +17,19 @@ async function buildServer(host) {
     absWorkingDir: core,
     entryPoints: [join(here,'server.mjs')], bundle: true, write: false, platform: 'node',
     target: 'node22', format: 'esm', external: ['./operations.mjs','./core/runtime-worker.mjs','./browser-tool.mjs'],
-    define: { __WIKI_HOST__: JSON.stringify(host) }, legalComments: 'inline',
+    define: { __WIKI_HOST__: JSON.stringify(host), __WIKI_VERSION__: JSON.stringify(project.version) }, legalComments: 'inline',
   })
+}
+for (const host of hosts) {
+  const manifest = JSON.parse(await readFile(join(here, host, 'plugin.json'), 'utf8'))
+  if (manifest.version !== project.version) {
+    throw new Error(`${host}/plugin.json has version ${manifest.version}, expected ${project.version}`)
+  }
 }
 await mkdir(dirname(output), {recursive:true})
 await mkdir(output)
 const browserHtml = await buildBrowserHtml()
-for (const host of ['codex','antigravity']) {
+for (const host of hosts) {
   const root = join(output,host)
   const plugin = host === 'codex' ? join(root,'plugins','research-wiki') : join(root,'research-wiki')
   await mkdir(plugin,{recursive:true})

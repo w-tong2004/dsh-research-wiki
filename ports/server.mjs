@@ -36,7 +36,7 @@ const published = [...operations.map(tool => ({
 })), browser.descriptor]
 const available = new Set(published.map(t => t.name))
 const transport = serveStdio(() => {
-  const server = new Server({ name: 'research-wiki', version: '0.2.0' }, {
+  const server = new Server({ name: 'research-wiki', version: __WIKI_VERSION__ }, {
     capabilities: { tools: {}, resources: {} },
     instructions: 'Use this local research library to find evidence, then read its source at the returned revision and offset. Use write tools only for material the user selects.',
   })

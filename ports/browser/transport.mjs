@@ -24,7 +24,7 @@ export function createReader() {
   }
 
   document.documentElement.dataset.embedded = 'true'
-  const app = new App({ name: 'research-wiki', version: '0.2.0' }, { availableDisplayModes: ['inline', 'fullscreen'] })
+  const app = new App({ name: 'research-wiki', version: __WIKI_VERSION__ }, { availableDisplayModes: ['inline', 'fullscreen'] })
   function applyContext(context) {
     if (context?.theme) document.documentElement.style.colorScheme = context.theme
     if (context?.displayMode) document.documentElement.dataset.mode = context.displayMode

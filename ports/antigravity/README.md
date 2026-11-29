@@ -1,32 +1,44 @@
-# 研究经验库 · Antigravity 本地版
+# Antigravity（反重力）安装与使用
 
-在支持 MCP Apps 的 Antigravity 桌面版中，展开左侧 **Plugins**，点击 **研究经验库** 即可打开全页。点资料标题阅读原文或证据，使用搜索框查找资料，切换「关系图」查看已提炼的关联。对话中说「打开研究经验库」也可在对话旁浏览。命令行用户可通过原有工具查询资料。[Antigravity 全页与对话面板](https://antigravity.google/docs/mcp-apps/)
+在 Antigravity 桌面版左侧 **Plugins → 研究经验库** 点开全页，可以浏览资料、搜索原文、查看证据与关系图。切回聊天后，左侧入口会保留。
 
-## 本地安装
+## 安装 0.6.1
 
-1. 解压完整安装包。打开解压出的插件目录，确认能看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。运行环境需要 Node.js 22+ 和 Python 3.10+。本机已有 DSH 配套 Python 时可直接复用。
-2. 只在一个项目试用时，把整个插件目录放入该项目的 `.agents/plugins/research-wiki/`。若希望在所有项目中使用，可放到 `~/.gemini/config/plugins/research-wiki/`。
-3. 打开项目，在 **Customizations → Installed** 中查看「研究经验库」。若从旧版升级后左侧尚未出现入口，在该插件的 **MCP → ⋮ → Restart** 重新加载服务。首次调用若出现 MCP 审批，核对工具名称和参数后按需允许。
+准备 Node.js 22+、Python 3.10+ 和支持 MCP Apps 的 Antigravity 桌面版。左侧入口已在 Windows 上的 Antigravity 2.36.0 实测。已有符合要求的 DSH 配套 Python 时，插件会优先复用。[Antigravity MCP Apps 文档](https://antigravity.google/docs/mcp-apps/)
 
-已装 Antigravity CLI 的用户也可以从解压目录的上一级执行以下命令。
+1. 下载并解压 ZIP，得到 `research-wiki` 文件夹。里面应能直接看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。[下载 Antigravity 0.6.1](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.6.1/research-wiki-antigravity-0.6.1.zip)
+2. 退出 Antigravity。在 Windows 文件资源管理器的地址栏输入 `%USERPROFILE%\.gemini\config\plugins`，把整个 `research-wiki` 文件夹复制进去。首次安装可创建缺少的目录。从 0.1.0 或 0.2.0 升级时覆盖同名插件文件。如果曾修改 `mcp_config.json`，先记录自定义设置，覆盖后重新填入。
+3. 核对最终路径是 `%USERPROFILE%\.gemini\config\plugins\research-wiki\plugin.json`。用平时的快捷方式重新打开 Antigravity。
+
+这是当前用户的全局插件目录 `~/.gemini/config/plugins/`。只想在一个项目中使用，可把整个 `research-wiki` 文件夹放到该项目的 `.agents/plugins/`，再打开这个项目。[Antigravity 插件目录文档](https://antigravity.google/docs/plugins#manual-plugin-installation)
+
+### 用 CLI 安装或升级
+
+已安装 Antigravity CLI 时，也可先退出桌面版，在解压后包含 `research-wiki` 的上一级目录运行以下命令。列表应显示 `research-wiki` 为启用状态，版本为 `0.6.1`。随后重新打开桌面版。
 
 ```powershell
 agy plugin validate ./research-wiki --strict
 agy plugin install ./research-wiki
+agy plugin enable research-wiki
 agy plugin list --json
 ```
 
-## 与 Codex、DSH 共用一个库
+## 从左侧打开资料
 
-默认直接连接 DSH 和 Codex 研究经验库共用的 SQLite 文件。在 Windows 上通常是 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。三个客户端对同一条来源的新增、修改和删除会写入同一个文件，已打开的页面刷新后可见。DSH 优先采用插件配置的 `libraryPath`，其次采用 `DSH_RESEARCH_WIKI_DB`。若 DSH 使用自定义文件，请把 Antigravity 与 Codex 的 MCP 环境变量 `DSH_RESEARCH_WIKI_DB` 设为 DSH 实际使用的绝对路径。
+1. 展开左侧 **Plugins**，点 **研究经验库**，再点 **资料**。
+2. 选择一条来源。已发布的论文先显示证据，点 **阅读来源原文**。待提炼资料点标题即可看原文。长文用 **上一段 / 下一段** 翻阅。
+3. 在顶部搜索框填入论文标题或原文中的一个短语，检查能否再次搜到同一篇。
 
-需要显式选择 Python 时，设置 `DSH_RESEARCH_WIKI_PYTHON`。从文件导入资料前，在 `env` 中把 `RESEARCH_WIKI_IMPORT_ROOTS_JSON` 设为允许导入的目录列表，例如 `"[\"D:/papers\"]"`。调用文件导入时，第一个目录对应 `scope: 1`。更改配置后，重新加载插件的 MCP 服务再测试。
+在桌面版对话中说 **打开研究经验库**，也可以在对话旁浏览。需要添加、修改或删除来源时，在可写对话中说明具体内容和来源编号。移除库内来源后，磁盘上的原始导入文件仍可在原位置找到。
 
-## 试一试
+## 常见问题
 
-- “在经验库中查找关于失败恢复的研究，给我两条原文和各自的来源。”
-- “打开上条命中的证据，核对原文上下文和实验条件。”
-- “把以下选中的笔记登记为一个新来源，给我来源编号。”后续可用同一编号更新正文。
-- “删除我刚创建的这条测试笔记。”插件会按来源编号和当前版本核对目标，原始导入文件仍在原位置。
+- **左侧没有入口。** 展开 **Plugins**。如果曾手动隐藏过它，可在 **Show or Hide Plugins** 中勾选 **研究经验库**。若仍未显示，到 **Customizations → Installed** 检查对应插件是否启用，核对目录层级后完全退出并用原来的快捷方式重开。
+- **升级后仍加载旧版本。** 退出桌面版后再覆盖插件文件。如果 CLI 提示文件占用，先退出桌面版和正在使用该插件的 CLI 会话，然后重试安装。
+- **浏览正常，但对话工具需要审批。** 在提示中核对工具名称、参数和操作的来源，然后按需允许。[Antigravity 工具权限文档](https://antigravity.google/docs/permissions)
 
-本地搜索在你的电脑上运行。返回给对话的摘录会进入当前 Antigravity 模型的上下文。可在 Antigravity 的工具权限里按需管理读取和写入操作。[插件安装说明](https://antigravity.google/docs/plugins) · [MCP 权限](https://antigravity.google/docs/permissions)
+## 共用已有资料库
+
+同一 Windows 账户下，Antigravity、DeepSeek Harness（DSH）与 Codex 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。自定义库使用相同的数据库绝对路径。另一个客户端写入后，在当前资料页点 **刷新** 就能看到改动。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/main/docs/shared-library.md)
+
+需要手动选择 Python 时，设置 `DSH_RESEARCH_WIKI_PYTHON`。希望从指定目录导入 PDF、Markdown 或 TXT 时，在 MCP 服务的 `env` 中用 `RESEARCH_WIKI_IMPORT_ROOTS_JSON` 配置允许的绝对目录数组。用 `wiki_query.import_scopes` 查看目录序号，再通过 `wiki_ingest.import_file` 指定序号与相对路径。更改环境变量后，重新启动插件服务。

@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import project from '../../package.json' with { type: 'json' }
 
 export async function buildBrowserHtml() {
   const bundle = await build({
     entryPoints: [fileURLToPath(new URL('./main.mjs', import.meta.url))],
     bundle: true, minify: true, platform: 'browser', format: 'iife', target: 'es2022',
-    define: { 'process.env.NODE_ENV': '"production"' }, legalComments: 'inline', write: false,
+    define: { 'process.env.NODE_ENV': '"production"', __WIKI_VERSION__: JSON.stringify(project.version) }, legalComments: 'inline', write: false,
   })
   const script = bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')
   const css = await readFile(new URL('./style.css', import.meta.url), 'utf8')
