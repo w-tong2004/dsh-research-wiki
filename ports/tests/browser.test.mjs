@@ -65,6 +65,9 @@ test('standalone view survives its caller, shares the selected library and serve
   assert.match(await (await fetch(first)).text(), /Fixture viewer/)
   const status = await (await post({ action: 'status' })).json()
   assert.equal(status.value.counts.pending, 1)
+  const tasks = await (await post({ action: 'job_status' })).json()
+  assert.deepEqual(tasks.value.disagreement_scan, { total: 0, remaining: 0 })
+  assert.equal(tasks.value.pending, 1)
   assert.equal((await (await post({ action: 'read', args: { source_id: 'fixture' } })).json()).value.content, 'Shared source text')
   for (const change of [{ Origin: 'https://other.example' }, { 'Sec-Fetch-Site': 'cross-site' },
     { Authorization: 'Bearer unknown' }, { 'X-Wiki-View': '' }]) {
@@ -75,6 +78,7 @@ test('standalone view survives its caller, shares the selected library and serve
   ), 403)
   for (const input of [
     { action: 'remove', args: { source_id: 'fixture' } }, { action: 'status', db: '/other' },
+    { action: 'scan_commit', args: { source_id: 'fixture' } },
     { action: 'ccfa_project', args: { project_id: 'bad', title: 'Blocked' } },
     { action: 'graph', args: { output_path: join(root, 'bad.html') } },
   ]) assert.equal((await post(input)).status, 400)

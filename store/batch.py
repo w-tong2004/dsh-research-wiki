@@ -10,23 +10,30 @@ def _pending_query(conn):
     return "SELECT source_id,title,digest,NULL AS reason FROM sources WHERE status='pending'"
 
 
+def counts(conn):
+    if conn is None:
+        return {"pending": 0, "failed": 0}
+    pending, failed = conn.execute(f"SELECT count(*),count(reason) FROM ({_pending_query(conn)})").fetchone()
+    return {"pending": pending, "failed": failed}
+
+
 def overview(db):
     with library._connection(db) as conn:
         if conn is None:
             return {"pending": 0, "failed": 0, "failures": []}
         base = _pending_query(conn)
-        pending, failed = conn.execute(f"SELECT count(*),count(reason) FROM ({base})").fetchone()
         errors = conn.execute(f"SELECT * FROM ({base}) WHERE reason IS NOT NULL ORDER BY source_id LIMIT 20")
-        return {"pending": pending, "failed": failed, "failures": [dict(row) for row in errors]}
+        return {**counts(conn), "failures": [dict(row) for row in errors]}
 
 
-def targets(db, cursor="", retry=False):
+def targets(db, cursor="", retry=False, limit=32):
+    limit = library._integer(limit, "limit", 1, 32)
     with library._connection(db) as conn:
         if conn is None:
             return []
         condition = "IS NOT NULL" if retry else "IS NULL"
         rows = conn.execute(f"""SELECT source_id,title,digest FROM ({_pending_query(conn)})
-                               WHERE source_id>? AND reason {condition} ORDER BY source_id LIMIT 32""", (cursor,))
+                               WHERE source_id>? AND reason {condition} ORDER BY source_id LIMIT ?""", (cursor, limit))
         return [dict(row) for row in rows]
 
 

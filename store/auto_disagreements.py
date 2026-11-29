@@ -1,6 +1,8 @@
 """Suggest cross-paper evidence pairs. Text similarity never decides a disagreement."""
 from collections import Counter, defaultdict
-from math import log, sqrt
+from hashlib import sha256
+import json
+from math import fsum, log, sqrt
 import re
 import unicodedata
 
@@ -49,27 +51,40 @@ def targets(db: str, limit: int = 16) -> list[dict]:
         )]
 
 
+def counts(conn) -> dict:
+    if conn is None:
+        return {"total": 0, "remaining": 0}
+    return {
+        "total": conn.execute("SELECT count(*) FROM sources WHERE kind='paper' AND status='ready'").fetchone()[0],
+        "remaining": conn.execute("SELECT count(*) " + _targets_sql(conn)).fetchone()[0],
+    }
+
+
 def overview(db: str) -> dict:
     with library._connection(db) as conn:
-        if conn is None:
-            return {"total": 0, "remaining": 0}
-        return {
-            "total": conn.execute("SELECT count(*) FROM sources WHERE kind='paper' AND status='ready'").fetchone()[0],
-            "remaining": conn.execute("SELECT count(*) " + _targets_sql(conn)).fetchone()[0],
-        }
+        return counts(conn)
+
+
+def _mark_complete(conn, source_id, digest):
+    conn.execute(_SCAN_SQL)
+    conn.execute("""
+        INSERT INTO wiki_disagreement_scans(source_id,digest) VALUES (?,?)
+        ON CONFLICT(source_id) DO UPDATE SET digest=excluded.digest
+    """, (source_id, digest))
+
+
+def _is_current(conn, source_id, digest):
+    return conn is not None and conn.execute(
+        "SELECT 1 FROM sources WHERE source_id=? AND digest=? AND kind='paper' AND status='ready'",
+        (source_id, digest),
+    ).fetchone() is not None
 
 
 def finish(db: str, source_id: str, digest: str) -> dict:
     with library._connection(db, write=True) as conn:
-        if conn is None or not conn.execute(
-            "SELECT 1 FROM sources WHERE source_id=? AND digest=? AND kind='paper' AND status='ready'", (source_id, digest)
-        ).fetchone():
+        if not _is_current(conn, source_id, digest):
             return {"completed": False}
-        conn.execute(_SCAN_SQL)
-        conn.execute("""
-            INSERT INTO wiki_disagreement_scans(source_id,digest) VALUES (?,?)
-            ON CONFLICT(source_id) DO UPDATE SET digest=excluded.digest
-        """, (source_id, digest))
+        _mark_complete(conn, source_id, digest)
         return {"completed": True}
 
 
@@ -100,7 +115,8 @@ def _related(rows, source_id, limit):
     max_frequency = max(2, int(len(rows) * .18))
     idf = {term: log(1 + len(rows) / len(indices)) for term, indices in term_docs.items()
            if 2 <= len(indices) <= max_frequency}
-    norms = [sqrt(sum(weight * weight * idf[term] for term, weight in terms.items() if term in idf))
+    # Reader and writer workers use independent hash seeds. Stable norms keep the shortlist receipt reusable.
+    norms = [sqrt(fsum(weight * weight * idf[term] for term, weight in terms.items() if term in idf))
              for terms in doc_terms]
     # Include exact canonical label matches even when every document uses the same term.
     labels = defaultdict(list)
@@ -149,23 +165,30 @@ def _related(rows, source_id, limit):
 def candidates(db: str, source_id: str, digest: str, limit: int = 12) -> dict:
     limit = library._integer(limit, "limit", 1, 100)
     with library._connection(db) as conn:
-        if conn is None or not conn.execute(
-            "SELECT 1 FROM sources WHERE source_id=? AND digest=? AND kind='paper' AND status='ready'", (source_id, digest)
-        ).fetchone():
+        if not _is_current(conn, source_id, digest):
             return {"current": False, "entries": [], "pairs": []}
-        resolver = knowledge.label_resolver(conn)
-        rows = []
-        for value in conn.execute("""
-            SELECT s.source_id,s.digest,s.title,e.ordinal,e.problem,e.method,e.claim,e.condition,
-                   substr(e.evidence,1,1800) AS evidence,e.evidence_page,e.review_status
-            FROM entries e JOIN sources s USING(source_id)
-            WHERE s.kind='paper' AND s.status='ready' AND e.claim<>'' AND e.review_status='supported'
-            ORDER BY s.source_id,e.ordinal
-        """):
-            row = dict(value)
-            row["topic"] = resolver.key("problem", row["problem"])
-            row["approach"] = resolver.key("method", row["method"])
-            rows.append(row)
+        rows = _evidence_rows(conn)
+    return _shortlist(rows, source_id, limit)
+
+
+def _evidence_rows(conn):
+    resolver = knowledge.label_resolver(conn)
+    rows = []
+    for value in conn.execute("""
+        SELECT s.source_id,s.digest,s.title,e.ordinal,e.problem,e.method,e.claim,e.condition,
+               substr(e.evidence,1,1800) AS evidence,e.evidence_page,e.review_status
+        FROM entries e JOIN sources s USING(source_id)
+        WHERE s.kind='paper' AND s.status='ready' AND e.claim<>'' AND e.review_status='supported'
+        ORDER BY s.source_id,e.ordinal
+    """):
+        row = dict(value)
+        row["topic"] = resolver.key("problem", row["problem"])
+        row["approach"] = resolver.key("method", row["method"])
+        rows.append(row)
+    return rows
+
+
+def _shortlist(rows, source_id, limit=12):
     pairs = _related(rows, source_id, limit)
     selected = list(dict.fromkeys(i for left, right, _ in pairs for i in (left, right)))
     indices = {old: new for new, old in enumerate(selected)}
@@ -175,3 +198,69 @@ def candidates(db: str, source_id: str, digest: str, limit: int = 12) -> dict:
         "pairs": [{"left": indices[left], "right": indices[right], "similarity": round(score, 4)}
                   for left, right, score in pairs],
     }
+
+
+def _scan_receipt(source_id, digest, shortlist):
+    evidence = json.dumps([source_id, digest, shortlist], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256(evidence.encode("utf-8")).hexdigest()
+
+
+def scan_next(db: str) -> dict:
+    with library._connection(db) as conn:
+        if conn is None:
+            return {"source": None}
+        target = conn.execute(
+            "SELECT s.source_id,s.digest,s.title " + _targets_sql(conn) + " ORDER BY s.source_id LIMIT 1"
+        ).fetchone()
+        if target is None:
+            return {"source": None}
+        rows = _evidence_rows(conn)
+    shortlist = _shortlist(rows, target["source_id"])
+    return {
+        "source": dict(target),
+        "receipt": _scan_receipt(target["source_id"], target["digest"], shortlist),
+        "pairs": [{"pair": index, **pair} for index, pair in enumerate(shortlist["pairs"])],
+        "entries": shortlist["entries"],
+    }
+
+
+def scan_commit(db: str, source_id: str, digest: str, receipt: str, reviews: list[dict]) -> dict:
+    with library._connection(db, write=True) as conn:
+        if not _is_current(conn, source_id, digest):
+            raise ValueError("This paper revision is no longer current. Request the next pending scan.")
+        if library._has_table(conn, "wiki_disagreement_scans") and conn.execute(
+            "SELECT 1 FROM wiki_disagreement_scans WHERE source_id=? AND digest=?", (source_id, digest)
+        ).fetchone():
+            return {"completed": True, "already_completed": True, "records": []}
+        shortlist = _shortlist(_evidence_rows(conn), source_id)
+        if _scan_receipt(source_id, digest, shortlist) != receipt:
+            raise ValueError("The evidence shortlist changed or is for a different revision. Request a fresh scan.")
+        if not isinstance(reviews, list):
+            raise ValueError("reviews must contain a decision for each offered pair")
+        pair_indexes = [item.get("pair") for item in reviews if isinstance(item, dict)]
+        if (len(pair_indexes) != len(reviews) or any(type(index) is not int for index in pair_indexes)
+                or sorted(pair_indexes) != list(range(len(shortlist["pairs"])))):
+            raise ValueError("Review each offered pair exactly once before completing this paper's scan.")
+        findings = [review for review in reviews if "finding" in review]
+        if len(findings) > 3:
+            raise ValueError("Retain at most three evidence-supported findings.")
+        records = []
+        for review in reviews:
+            reason = knowledge._text(review.get("reason"), "review reason", 9500)
+            if "finding" not in review:
+                continue
+            finding = review["finding"]
+            pair = shortlist["pairs"][review["pair"]]
+            references = []
+            for side in ("left", "right"):
+                entry = shortlist["entries"][pair[side]]
+                ref = {field: entry[field] for field in ("source_id", "digest", "ordinal")}
+                references.append({**ref, "direction": finding[f"{side}_direction"]})
+            status = finding["status"]
+            if status == "comparable_opposite":
+                status = "candidate"
+            result = knowledge._save_disagreement(conn, finding["title"], status, reason,
+                                                  references, conditions=finding["conditions"])
+            records.append({key: result[key] for key in ("disagreement_id", "effective_status", "changed")})
+        _mark_complete(conn, source_id, digest)
+        return {"completed": True, "already_completed": False, "records": records}

@@ -311,10 +311,14 @@ def dispatch(request):
     if action == "discover":
         from store.semantic import discover
         return discover(db, **args)
-    if action == "index_status":
+    if action in {"index_status", "job_status"}:
         from store import embedding, hybrid_index
         with library._connection(db) as conn:
-            return hybrid_index.coverage(conn, hybrid_index._model_key(embedding.default_model_id(), 1024))
+            index = hybrid_index.coverage(conn, hybrid_index._model_key(embedding.default_model_id(), 1024))
+            if action == "index_status":
+                return index
+            from store import auto_disagreements, batch
+            return {**batch.counts(conn), "index": index, "disagreement_scan": auto_disagreements.counts(conn)}
     if action == "index_batch":
         from store.semantic import build_hybrid_index
         return build_hybrid_index(db)
@@ -322,13 +326,16 @@ def dispatch(request):
         from store import batch
         operation = {"batch_overview": batch.overview, "batch_targets": batch.targets, "batch_failure": batch.record_failure}
         return operation[action](db, **args)
-    if action in {"disagreement_candidates", "disagreement_targets", "disagreement_overview", "disagreement_finish"}:
+    if action in {"disagreement_candidates", "disagreement_targets", "disagreement_overview", "disagreement_finish",
+                  "scan_next", "scan_commit"}:
         from store import auto_disagreements
         operations = {
             "disagreement_candidates": auto_disagreements.candidates,
             "disagreement_targets": auto_disagreements.targets,
             "disagreement_overview": auto_disagreements.overview,
             "disagreement_finish": auto_disagreements.finish,
+            "scan_next": auto_disagreements.scan_next,
+            "scan_commit": auto_disagreements.scan_commit,
         }
         return operations[action](db, **args)
     if action == "remove":

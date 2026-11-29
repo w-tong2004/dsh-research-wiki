@@ -15,7 +15,7 @@ async function fixture(t) {
   const operations = createOperations({runtime,importRoots:[inbox]})
   const call = (name,action,args={}) => operations(name,{action,args},AbortSignal.timeout(15000))
   t.after(async () => { await runtime.dispose(); await rm(root,{recursive:true,force:true,maxRetries:3}) })
-  return {call,root,inbox,db}
+  return {call,root,inbox,db,runtime}
 }
 
 test('title search finds pending current revisions without fabricating a passage match', async t => {
@@ -74,12 +74,92 @@ test('only registered read/write operations cross the boundary; index batches ar
     ['wiki_query','ccfa_packet',{project_id:'p',output_path:'packet.json'}],
     ['wiki_ingest','import',{source_id:'x',content:'x',path:'x.txt'}], ['wiki_query','status',{db:'other'}],
     ['wiki_query','constructor',{}], ['constructor','help',{}], ['wiki_ccfa','ccfa_audit',{text:'x'}],
+    ['wiki_query','scan_commit',{}], ['wiki_query','job_status',{db:'another'}],
   ]) await assert.rejects(op(name,{action,args}))
   assert.deepEqual(seen,[])
   assert.ok((await op('wiki_ingest',{action:'help',args:{action:'checkpoint'}})).inputSchema.properties.receipt)
   await op('wiki_query',{action:'discover',args:{query:'x'}})
   await op('wiki_index',{action:'build'})
   assert.deepEqual(seen,[['discover',{query:'x',build:false}],['index_batch',{}]])
+})
+
+test('the task overview reads shared progress without opening a new library or leaking failure details', async t => {
+  const {call, db, runtime} = await fixture(t)
+  const state = await call('wiki_query', 'job_status')
+  assert.equal(state.pending, 0)
+  assert.equal(state.failed, 0)
+  assert.deepEqual(state.disagreement_scan, {total:0, remaining:0})
+  assert.equal(state.index.total_sources, 0)
+  await assert.rejects(access(db), {code:'ENOENT'})
+  const pending = await call('wiki_ingest', 'import', {source_id:'fixture-pending', content:'Pending fixture.'})
+  const failed = await call('wiki_ingest', 'import', {source_id:'fixture-failed', content:'Failed fixture.'})
+  await runtime.run('batch_failure', {source_id:failed.source_id, digest:failed.digest, reason:'A fixture failure'})
+  const updated = await call('wiki_query', 'job_status')
+  assert.equal(updated.pending, 2)
+  assert.equal(updated.failed, 1)
+  assert.equal(updated.index.total_sources, 2)
+  assert.equal(updated.failures, undefined)
+  const normal = await call('wiki_query', 'extraction_targets', {limit:1})
+  const retry = await call('wiki_query', 'extraction_targets', {limit:1, retry:true})
+  assert.deepEqual(normal.map(row => row.source_id), [pending.source_id])
+  assert.deepEqual(retry.map(row => row.source_id), [failed.source_id])
+})
+
+test('a scan commits only a complete review of matching evidence and resumes through the shared checkpoint', async t => {
+  const {call, db, runtime} = await fixture(t)
+  const supported = async (source_id, content) => {
+    const {digest} = await call('wiki_ingest', 'import', {source_id, content, kind:'paper'})
+    const ref = {source_id, digest}
+    const part = await call('wiki_query', 'read', ref)
+    await call('wiki_ingest', 'checkpoint', {
+      ...ref, offset:part.offset, end:part.end_offset, receipt:part.receipt, summary:content,
+      entries:[{problem:'Failure recovery', method:'Dynamic retrieval', claim:content,
+        condition:'Evaluation on the same control task.', evidence:content}],
+    })
+    await call('wiki_ingest', 'finalize', ref)
+    await runtime.run('review', {...ref, ordinal:0, status:'supported', reason:'Evidence in the fixture.'})
+    return ref
+  }
+
+  assert.deepEqual(await call('wiki_jobs', 'scan_next'), {source:null})
+  const first = await supported('paper-a', 'Dynamic retrieval improved failure recovery.')
+  const second = await supported('paper-b', 'Dynamic retrieval did not improve failure recovery.')
+  await supported('paper-c', 'Dynamic retrieval had mixed effects on failure recovery.')
+  const offered = await call('wiki_jobs', 'scan_next')
+  assert.equal(offered.source.source_id, first.source_id)
+  assert.equal(offered.pairs.length, 2)
+  assert.equal(offered.entries.length, 3)
+  assert.deepEqual((await call('wiki_query', 'job_status')).disagreement_scan, {total:3, remaining:3})
+  const commit = { ...first, receipt:offered.receipt }
+  const conditions = Object.fromEntries(['dataset_or_task', 'metric', 'baseline', 'budget'].map(key =>
+    [key, {assessment:'unknown', detail:'The fixture does not establish this condition.'}]))
+  const finding = { title:'Different findings on failure recovery', status:'comparable_opposite',
+    left_direction:'positive', right_direction:'negative', conditions }
+  const reviews = offered.pairs.map(({pair}) => ({pair, reason:'The example shows claims that require cautious comparison.'}))
+  const selected = offered.pairs.find(({right}) => offered.entries[right].source_id === second.source_id)
+  reviews[selected.pair].finding = finding
+
+  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, reviews:[]}), /each offered pair/)
+  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, reviews:[reviews[0], reviews[0]]}), /each offered pair/)
+  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, receipt:'0'.repeat(64), reviews}), /shortlist changed/)
+  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, ...second, reviews}), /different revision/)
+  assert.deepEqual((await call('wiki_query', 'job_status')).disagreement_scan, {total:3, remaining:3})
+  assert.deepEqual((await call('wiki_query', 'list_disagreements')).disagreements, [])
+
+  const anotherRuntime = createWorkerRuntime({ db })
+  t.after(() => anotherRuntime.dispose())
+  const another = createOperations({runtime:anotherRuntime})
+  const commits = await Promise.all([
+    call('wiki_jobs', 'scan_commit', {...commit, reviews}),
+    another('wiki_jobs', {action:'scan_commit', args:{...commit, reviews}}, AbortSignal.timeout(15000)),
+  ])
+  assert.deepEqual(commits.map(result => result.already_completed).sort(), [false, true])
+  const inserted = commits.find(result => !result.already_completed)
+  assert.equal(inserted.records[0].effective_status, 'candidate')
+  const disagreement = await call('wiki_query', 'read_disagreement', {disagreement_id:inserted.records[0].disagreement_id})
+  assert.deepEqual(disagreement.entries.map(ref => ref.source_id), [first.source_id, second.source_id])
+  assert.deepEqual((await call('wiki_query', 'job_status')).disagreement_scan, {total:3, remaining:2})
+  assert.equal((await call('wiki_jobs', 'scan_next')).source.source_id, second.source_id)
 })
 
 test('only explicitly scoped regular documents are imported',async t=>{

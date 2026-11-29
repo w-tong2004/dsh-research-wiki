@@ -1,6 +1,6 @@
 {
   "name": "dsh-research-wiki",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "A local, source-grounded research wiki for DeepSeek Harness",
   "type": "module",
   "main": "./index.mjs",

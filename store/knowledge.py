@@ -327,6 +327,16 @@ def save_disagreement(db: str, title: str, status: str, reason: str, entries: li
                       disagreement_id: str | None = None, conditions: dict | None = None) -> dict:
     from . import library
 
+    with library._connection(db, write=True) as conn:
+        if conn is None:
+            raise ValueError('Publish the referenced source entries before saving a disagreement')
+        return _save_disagreement(conn, title, status, reason, entries, disagreement_id, conditions)
+
+
+def _save_disagreement(conn, title: str, status: str, reason: str, entries: list[dict],
+                       disagreement_id: str | None = None, conditions: dict | None = None) -> dict:
+    from . import library
+
     title, reason = _text(title, 'title'), _text(reason, 'reason', 10000)
     if not isinstance(status, str) or status not in STATUS_LABELS or status == 'needs_review':
         raise ValueError('status must be candidate, different_conditions, comparable_opposite, or insufficient_evidence')
@@ -334,49 +344,46 @@ def save_disagreement(db: str, title: str, status: str, reason: str, entries: li
     reference_set = hashlib.sha256(json.dumps(sorted(ref[:3] for ref in references), ensure_ascii=False).encode('utf-8')).hexdigest()
     if disagreement_id is not None:
         disagreement_id = _text(disagreement_id, 'disagreement_id', 100)
-    with library._connection(db, write=True) as conn:
-        if conn is None:
-            raise ValueError('Publish the referenced source entries before saving a disagreement')
-        conn.execute(_DISAGREEMENT_SQL)
-        conn.execute(_REFERENCE_SQL)
-        conn.execute(_REFERENCE_LOOKUP)
-        existing = conn.execute('SELECT disagreement_id FROM wiki_disagreements WHERE reference_set = ?', (reference_set,)).fetchone()
-        if existing is not None:
-            existing_id = existing['disagreement_id']
-            if disagreement_id is None:
-                return {**_read_disagreement(conn, existing_id), 'changed': False}
-            if existing_id != disagreement_id:
-                raise ValueError(f'This evidence group already belongs to disagreement {existing_id}')
-        resolved = []
-        for source_id, digest, ordinal, direction in references:
-            entry = library.entry_at(conn, source_id, digest, ordinal)
-            if entry is None or library.source_stale(conn, source_id, digest):
-                raise ValueError(f'Entry {source_id} #{ordinal} is unavailable or the source needs review. Select a current published reference.')
-            resolved.append((entry, direction))
-        if status == 'comparable_opposite':
-            _require_opposite_papers(resolved)
-        comparison = _comparison_conditions(conditions, status)
-        comparison_json = json.dumps(comparison, ensure_ascii=False)
-
-        now = time.time_ns() // 1_000_000
+    conn.execute(_DISAGREEMENT_SQL)
+    conn.execute(_REFERENCE_SQL)
+    conn.execute(_REFERENCE_LOOKUP)
+    existing = conn.execute('SELECT disagreement_id FROM wiki_disagreements WHERE reference_set = ?', (reference_set,)).fetchone()
+    if existing is not None:
+        existing_id = existing['disagreement_id']
         if disagreement_id is None:
-            disagreement_id = uuid4().hex
-            conn.execute('INSERT INTO wiki_disagreements VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                         (disagreement_id, title, status, reason, comparison_json, reference_set, now, now))
-        else:
-            result = conn.execute('''
-                UPDATE wiki_disagreements SET title = ?, status = ?, reason = ?, conditions = ?, reference_set = ?, updated_at = ?
-                WHERE disagreement_id = ?
-            ''', (title, status, reason, comparison_json, reference_set, now, disagreement_id))
-            if not result.rowcount:
-                raise ValueError('Disagreement page not found')
-            conn.execute('DELETE FROM wiki_disagreement_references WHERE disagreement_id = ?', (disagreement_id,))
+            return {**_read_disagreement(conn, existing_id), 'changed': False}
+        if existing_id != disagreement_id:
+            raise ValueError(f'This evidence group already belongs to disagreement {existing_id}')
+    resolved = []
+    for source_id, digest, ordinal, direction in references:
+        entry = library.entry_at(conn, source_id, digest, ordinal)
+        if entry is None or library.source_stale(conn, source_id, digest):
+            raise ValueError(f'Entry {source_id} #{ordinal} is unavailable or the source needs review. Select a current published reference.')
+        resolved.append((entry, direction))
+    if status == 'comparable_opposite':
+        _require_opposite_papers(resolved)
+    comparison = _comparison_conditions(conditions, status)
+    comparison_json = json.dumps(comparison, ensure_ascii=False)
 
-        conn.executemany('INSERT INTO wiki_disagreement_references VALUES (?, ?, ?, ?, ?, ?, ?)', (
-            (disagreement_id, position, *reference, _entry_hash(entry))
-            for position, (reference, (entry, _)) in enumerate(zip(references, resolved))
-        ))
-        return {**_read_disagreement(conn, disagreement_id), 'changed': True}
+    now = time.time_ns() // 1_000_000
+    if disagreement_id is None:
+        disagreement_id = uuid4().hex
+        conn.execute('INSERT INTO wiki_disagreements VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                     (disagreement_id, title, status, reason, comparison_json, reference_set, now, now))
+    else:
+        result = conn.execute('''
+            UPDATE wiki_disagreements SET title = ?, status = ?, reason = ?, conditions = ?, reference_set = ?, updated_at = ?
+            WHERE disagreement_id = ?
+        ''', (title, status, reason, comparison_json, reference_set, now, disagreement_id))
+        if not result.rowcount:
+            raise ValueError('Disagreement page not found')
+        conn.execute('DELETE FROM wiki_disagreement_references WHERE disagreement_id = ?', (disagreement_id,))
+
+    conn.executemany('INSERT INTO wiki_disagreement_references VALUES (?, ?, ?, ?, ?, ?, ?)', (
+        (disagreement_id, position, *reference, _entry_hash(entry))
+        for position, (reference, (entry, _)) in enumerate(zip(references, resolved))
+    ))
+    return {**_read_disagreement(conn, disagreement_id), 'changed': True}
 
 
 def _record_data(record: sqlite3.Row) -> dict:

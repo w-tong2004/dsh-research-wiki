@@ -22,7 +22,7 @@ function payload(route, browseOnly) {
     case 'communities': return ['communities', { label_type: type || 'problem', ...(name && { community: name }), limit: SIZE, offset }]
     case 'paths': return ['paths', { query, limit: 12 }]
     case 'hybrid': return ['hybrid_search', { query, limit: 18 }]
-    case 'jobs': return null
+    case 'jobs': return browseOnly ? ['job_status', {}] : null
     case 'sources': return ['status', { limit: SIZE, offset }]
     case 'page': return ['page', { page_type: type, name, limit: SIZE, offset }]
     case 'progress': return ['progress', { source_id: name, limit: SIZE, offset }]
@@ -39,7 +39,6 @@ function payload(route, browseOnly) {
 
 export function createWikiView(React, request, control, { browseOnly = false } = {}) {
   const tabs = browseOnly ? { ...PRIMARY, hub: '研究课题' } : PRIMARY
-  if (browseOnly) delete tabs.jobs
   const { createElement: h, useState, useRef, useEffect } = React
   const box = (className, ...children) => h('div', { className }, ...children)
   const button = (label, onClick, className = 'rw-btn', extra = {}) =>
@@ -177,6 +176,32 @@ export function createWikiView(React, request, control, { browseOnly = false } =
         data.failed > data.failures.length && h('small', null, '显示前 ' + data.failures.length + ' 项。')))
   }
 
+  function ChatTaskPrompt({ label, text }) {
+    return h('details', null, h('summary', null, label), h('p', null, text))
+  }
+
+  function SharedTaskPanel({ data, openDifferences }) {
+    const { pending, failed, index, disagreement_scan: scan } = data
+    return h(React.Fragment, null,
+      h('p', { className: 'rw-meta' }, '这里显示共用资料库已保存的进度。要继续处理，把下面的请求发到对话中。'),
+      box('rw-evidence', h('h3', null, '批量提炼'),
+        h('p', null, '待提炼 ' + nf.format(pending) + ' 份，其中失败 ' + nf.format(failed) + ' 份。'),
+        pending > failed && h(ChatTaskPrompt, { label: '继续提炼的对话指令',
+          text: '使用研究经验库，按已有进度继续提炼一份待提炼资料。只使用可定位的原文证据，保存后告诉我进度。' }),
+        failed > 0 && h(ChatTaskPrompt, { label: '重试提炼的对话指令',
+          text: '使用研究经验库查看失败的待提炼资料，核对已保存的提炼进度，重试一份并报告结果。' })),
+      box('rw-evidence', h('h3', null, '本地资料索引'),
+        h('p', null, '已完成 ' + nf.format(index.indexed_sources) + ' / ' + nf.format(index.total_sources) +
+          ' 份资料 · ' + nf.format(index.indexed_passages) + ' 个索引块'),
+        index.indexed_sources < index.total_sources && h(ChatTaskPrompt, { label: '继续建立索引的对话指令',
+          text: '使用研究经验库的本地索引工具建立下一批索引，然后报告索引覆盖进度。' })),
+      box('rw-evidence', h('h3', null, '论文分歧扫描'),
+        h('p', null, '已扫描 ' + nf.format(scan.total - scan.remaining) + ' / ' + nf.format(scan.total) + ' 篇已发布论文。'),
+        scan.remaining > 0 && h(ChatTaskPrompt, { label: '继续扫描的对话指令',
+          text: '使用研究经验库，从未扫描的已发布论文继续核对分歧。核对证据和实验条件，逐篇保存扫描进度，并报告还剩多少篇。' }),
+        button('查看分歧记录', openDifferences, 'rw-link')))
+  }
+
   function originalPassage(data, route) {
     const location = data.page_ranges?.map(range => range.page) || []
     const text = Array.from(data.content)
@@ -306,7 +331,7 @@ export function createWikiView(React, request, control, { browseOnly = false } =
       if (scroll.current) scroll.current.scrollTop = 0
       return () => { live = false; controller.abort() }
     }, [key])
-    const idle = route.screen === 'jobs' || (route.screen === 'discover' && !route.query)
+    const idle = (route.screen === 'jobs' && !browseOnly) || (route.screen === 'discover' && !route.query)
     const busy = !idle && response?.key !== key
     const data = response?.key === key && response?.data
     const pageDigest = data?.entries?.[0]?.digest || route.digest || data?.digest
@@ -365,6 +390,7 @@ export function createWikiView(React, request, control, { browseOnly = false } =
       hitStart: e.evidence_start ?? e.start, hitText: e.evidence_quote || e.evidence || e.quote })
     function content() {
       switch (route.screen) {
+        case 'jobs': return h(SharedTaskPanel, { data, openDifferences: () => navigate({ screen: 'differences', offset: 0 }) })
         case 'hub': return h(React.Fragment, null, !browseOnly && button('运行证据与页面巡检', () => navigate({ screen: 'lint' })),
           section('研究课题', data.items.length), ...data.items.map(p => listRow(p.project_id, '课题', p.title, p.public_terms.join(' · '), '',
             () => navigate({ screen: 'ledger', name: p.project_id, label: p.title }))),
@@ -455,7 +481,7 @@ export function createWikiView(React, request, control, { browseOnly = false } =
               box('rw-list', ...data.raw_hits.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.passage, r.status, () =>
                 browseOnly ? openAnchor({ ...r, start: r.match_offset, quote: route.query }) : source(r)))))) }
         case 'differences': return h(React.Fragment, null,
-          !browseOnly && button('打开论文分歧扫描任务', () => navigate({ screen: 'jobs' }), 'rw-link'),
+          button('打开论文分歧扫描任务', () => navigate({ screen: 'jobs' }), 'rw-link'),
           data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
             : empty('还没有分歧记录', '扫描已发布论文，找出值得对照的结果。'), pages())
         case 'difference': return h(React.Fragment, null,
@@ -485,9 +511,9 @@ export function createWikiView(React, request, control, { browseOnly = false } =
         button(label, () => navigate({ screen: id, offset: 0 }, true), 'rw-tab', { key: id, 'aria-current': active === id ? 'page' : undefined }))),
       h('main', { className: 'rw-main', 'aria-busy': busy },
         trail.length > 0 && button('‹ 返回', previous, 'rw-link rw-back'),
-        box('rw-heading', h('h2', null, title), !['discover', 'jobs'].includes(route.screen) && button('刷新', () => setRefresh(prev => prev + 1), 'rw-link')),
-        route.screen === 'jobs' ? h(BatchPanel, { openDifferences: () => navigate({ screen: 'differences', offset: 0 }) }) : route.screen === 'discover' ? h(Discovery, { query: route.query, data, busy, error: !idle && !busy && response?.error,
-          openJobs: browseOnly ? undefined : () => navigate({ screen: 'jobs' }),
+        box('rw-heading', h('h2', null, title), !idle && route.screen !== 'discover' && button('刷新', () => setRefresh(prev => prev + 1), 'rw-link')),
+        route.screen === 'jobs' && !browseOnly ? h(BatchPanel, { openDifferences: () => navigate({ screen: 'differences', offset: 0 }) }) : route.screen === 'discover' ? h(Discovery, { query: route.query, data, busy, error: !idle && !busy && response?.error,
+          openJobs: () => navigate({ screen: 'jobs' }),
           submit: question => question === route.query ? setRefresh(prev => prev + 1) : navigate({ screen: 'discover', query: question }),
           retry: () => setRefresh(prev => prev + 1),
           openPaper: paper => navigate({ screen: 'passage', name: paper.source_id, label: paper.title, digest: paper.digest,

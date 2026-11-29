@@ -30,17 +30,40 @@ const op = (description, properties = {}, required = []) => ({ description, sche
 const project = { project_id: id }
 const rows = { limit, offset }
 const revision = { source_id: id, digest }
+const scanCondition = object({
+  assessment: choice('match', 'different', 'unknown', 'not_applicable'),
+  detail: text(1900),
+}, ['assessment', 'detail'])
+const scanConditions = ['dataset_or_task', 'metric', 'baseline', 'budget']
+const scanDirection = choice('positive', 'negative', 'neutral', 'unclear')
+const scanFinding = object({
+  title: text(400),
+  status: choice('candidate', 'different_conditions', 'comparable_opposite', 'insufficient_evidence'),
+  left_direction: scanDirection,
+  right_direction: scanDirection,
+  conditions: object(Object.fromEntries(scanConditions.map(key => [key, scanCondition])), scanConditions),
+}, ['title', 'status', 'left_direction', 'right_direction', 'conditions'])
+const scanReview = object({
+  pair: integer(0, 11),
+  reason: text(9500),
+  finding: scanFinding,
+}, ['pair', 'reason'])
 const descriptions = {
-  wiki_query: 'Read the local research library, original evidence, projects and index progress. Use help for the arguments to an action.',
+  wiki_query: 'Read the local research library, original evidence, projects and task progress. Use help for the arguments to an action.',
   wiki_ingest: 'Save a selected source, then use wiki_query.read, checkpoint every passage and finalize its revision. Manual findings remain unreviewed.',
   wiki_curate: 'Create a grounded success or failure card from an imported execution trace, or record evidence of a separate reuse.',
   wiki_ccfa: 'Write research projects, claims and writing exemplars. Read existing records and audit a draft with wiki_query.',
   wiki_index: 'Build one bounded batch of the local search index. Inspect coverage using wiki_query.index_status.',
+  wiki_jobs: 'Continue a user-requested cross-paper disagreement scan in this conversation. Read and evaluate the grounded evidence for each candidate pair before committing that paper. Progress is shared with DSH.',
   wiki_remove: 'Delete one selected source and its dependent wiki records from the shared library. First read the current source digest. Original files remain on disk.',
 }
 const actions = {
   wiki_query: {
     status: op('List documents and extraction counts.', rows),
+    job_status: op('Read shared extraction, indexing and disagreement scan progress. Live task state belongs to the host running it.'),
+    extraction_targets: op('List pending sources for manual extraction. Set retry=true to select saved failures instead.', {
+      retry: bool, limit: integer(1, 16),
+    }),
     search: op('Keyword search. include_raw matches exact text and include_titles matches current titles, including pending sources.', { query, limit, include_raw: bool, include_titles: bool }, ['query']),
     hybrid_search: op('Rank sources, evidence and experience cards with available local models and graph signals.', { query, limit: integer(1,50), source_id: id, rerank: bool }, ['query']),
     discover: op('Find imported papers. Uses the existing index and keyword fallback.', { query, limit: integer(1,50) }, ['query']),
@@ -100,6 +123,12 @@ const actions = {
     }, ['source_id']),
   },
   wiki_index: { build: op('Build the next bounded batch, then return the committed coverage and any model setup detail.') },
+  wiki_jobs: {
+    scan_next: op('Read the exact evidence and permitted pair indexes for the next unscanned published paper. A null source means no work remains.'),
+    scan_commit: op('Save a reviewed paper from scan_next. Give a reason for every pair, and add a finding to at most three pairs. Omit finding if the pair should be discarded. Paste the revision and receipt unchanged. An empty review list is only valid if the returned shortlist is empty.', {
+      ...revision, receipt: digest, reviews: list(scanReview, 12),
+    }, ['source_id', 'digest', 'receipt', 'reviews']),
+  },
   wiki_remove: { source: op('Remove this source only if its current content digest matches the revision you read.', revision, ['source_id','digest']) },
 }
 const help = op('Describe available actions, or get one argument schema.', { action: id })
@@ -153,7 +182,7 @@ function parameterSchema(group) {
 
 export const tools = Object.entries(actions).map(([name,group]) => ({
   name, description: descriptions[name], inputSchema: parameterSchema(group),
-  annotations: { readOnlyHint: name === 'wiki_query', destructiveHint: !['wiki_query','wiki_index'].includes(name), openWorldHint:false },
+  annotations: { readOnlyHint: name === 'wiki_query', destructiveHint: !['wiki_query','wiki_index','wiki_jobs'].includes(name), openWorldHint:false },
 }))
 
 function within(base, target) {
@@ -207,6 +236,9 @@ export function createOperations({ runtime, importRoots = [] }) {
       operation = 'import_if_absent'
     } else if (name === 'wiki_index') {
       operation = 'index_batch'
+    } else if (action === 'extraction_targets') {
+      operation = 'batch_targets'
+      payload = { limit: 8, ...args }
     } else if (name === 'wiki_remove') {
       operation = 'remove'
       payload = { source_id: args.source_id, expected_digest: args.digest }

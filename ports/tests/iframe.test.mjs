@@ -35,7 +35,6 @@ async function clickThrough() {
   }
   try {
     await includes('示例草稿')
-    expect(![...document.querySelectorAll('.rw-tab')].some(b => b.innerText === '任务'), 'DSH-only jobs tab visible')
     expect(!document.documentElement.scrollWidth || document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow')
     expect(document.documentElement.style.colorScheme === 'dark', 'host theme ignored')
     await click('示例草稿')
@@ -87,6 +86,19 @@ async function clickThrough() {
     await includes('这条记录已经移除')
     await click('重试')
     await includes('还没有分歧记录')
+    await click('打开论文分歧扫描任务')
+    await includes('待提炼 3 份，其中失败 1 份。')
+    await includes('已完成 2 / 3 份资料 · 4 个索引块')
+    await includes('已扫描 1 / 3 篇已发布论文。')
+    expect(document.querySelector('.rw-tab[aria-current="page"]')?.innerText === '任务', 'tasks tab not active')
+    expect(!document.body.innerText.includes('逐篇保存扫描进度'), 'closed prompt visible')
+    const scanPrompt = [...document.querySelectorAll('summary')].find(summary => summary.innerText === '继续扫描的对话指令')
+    scanPrompt.click()
+    await includes('逐篇保存扫描进度')
+    await click('刷新')
+    await includes('已扫描 2 / 3 篇已发布论文。')
+    await click('查看分歧记录')
+    await includes('还没有分歧记录')
     parent.postMessage({ fixtureResult: 'passed' }, '*')
   } catch (e) { parent.postMessage({ fixtureResult: e.message }, '*') }
 }
@@ -125,9 +137,12 @@ function fixture() {
   ]
   const full = '第一段原文' + '文'.repeat(1900) + '关键词' + '最后一段原文'
   let firstDifferences = true
+  let scanRemaining = 3
   return ({ action, args }) => {
     switch (action) {
       case 'status': return { sources, counts: { ready: 0, pending: 2 } }
+      case 'job_status': return { pending: 3, failed: 1, index: { indexed_sources: 2, total_sources: 3, indexed_passages: 4 },
+        disagreement_scan: { total: 3, remaining: --scanRemaining } }
       case 'page':
         assert.equal(args.include_entries, true)
         return { title: '已发布笔记', pending_update: true, summary: '发布摘要', entry_count: 0, entries: [], related_pages: [] }
