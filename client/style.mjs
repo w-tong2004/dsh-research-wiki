@@ -17,7 +17,7 @@ export const wikiStyles = `
 .rw-view button, .rw-view input, .rw-view select, .rw-view textarea {font: inherit; color: inherit}
 .rw-view button {cursor: pointer}
 .rw-view button:disabled {cursor: default; opacity: .45}
-.rw-view :where(button,input,select,textarea,[role="separator"]):focus-visible {outline: 2px solid var(--rw-accent); outline-offset: -2px}
+.rw-view :where(button,input,select,textarea,summary,[role="separator"]):focus-visible {outline: 2px solid var(--rw-accent); outline-offset: -2px}
 .rw-header, .rw-brand, .rw-heading, .rw-search, .rw-tabs, .rw-counts, .rw-article-head, .rw-chips, .rw-pages {
   display: flex; align-items: center; gap: 12px;
 }
@@ -62,9 +62,6 @@ export const wikiStyles = `
 .rw-badge:is([data-state="needs_review"],[data-state="contradicted"],[data-state="pending_update"]) {color: light-dark(#913f29,#f3ac94); background: light-dark(#fbede8,#402c28)}
 .rw-pages {justify-content: center; margin-top: 20px}
 .rw-notice, .rw-empty {padding: 26px 16px; background: var(--rw-wash); border-radius: 10px; color: var(--rw-muted)}
-.rw-discovery-form {display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; margin: 8px 0 20px}
-.rw-discovery-form label {flex: 1 1 250px; min-width: 0; display: grid; gap: 6px; color: var(--rw-muted)}
-.rw-discovery-form input {width: 100%; color: var(--rw-ink)}
 .rw-index-note {background: var(--rw-wash); border-inline-start: 3px solid var(--rw-accent); padding: 9px 13px; margin: 12px 0; font-size: 13px}
 .rw-index-note .rw-link {margin-top: 4px}
 .rw-view mark {background: color-mix(in srgb, var(--rw-accent) 22%, var(--rw-paper)); color: inherit}
@@ -98,12 +95,16 @@ export const wikiStyles = `
 .rw-mark::after,.rw-mark::before {left:2px;width:7px}
 .rw-mark::before {top:6px}
 .rw-mark::after {top:10px}
-.rw-toolbar-search {display:flex;align-items:center;gap:8px;flex:0 1 420px;min-width:0}
+.rw-header-actions {display:flex;align-items:center;gap:10px;flex:0 1 510px;min-width:0}
+.rw-toolbar-search {display:flex;align-items:center;gap:8px;flex:1;min-width:0}
 .rw-toolbar-search .rw-search {flex:1;min-width:0}
 .rw-toolbar-search .rw-search input {width:100%;min-width:0}
 .rw-toolbar-search .rw-search button {white-space:nowrap}
 .rw-shortcut {flex:none;padding:4px 7px;color:var(--rw-muted)!important;background:var(--rw-wash);border:1px solid var(--rw-line);border-radius:5px;line-height:1.35}
 .rw-shortcut kbd {font:11px/1.4 var(--font-mono, monospace)}
+.rw-header-task {display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap}
+.rw-header-task[aria-current] {color:var(--rw-accent);border-color:var(--rw-accent);background:var(--rw-tint)}
+.rw-task-failures {min-width:1.35em;padding-inline:3px;border-radius:12px;text-align:center;color:light-dark(#933523,#ffab9b);background:color-mix(in srgb,currentColor 10%,var(--rw-paper));font-size:11px;font-variant-numeric:tabular-nums}
 .rw-nav-toggle {font-size:0!important;border:0;background:transparent;padding:3px;color:var(--rw-muted)!important}
 .rw-nav-toggle::before {content:'';display:block;width:18px;height:14px;border:1.5px solid currentColor;border-radius:3px;background:linear-gradient(to right,transparent 30%,currentColor 30% 39%,transparent 39%)}
 .rw-workspace {display:grid;grid-template-columns:clamp(145px, 16cqw, 186px) minmax(0,1fr);min-width:0;min-height:0}
@@ -113,8 +114,10 @@ export const wikiStyles = `
 .rw-view .rw-tabs {display:flex;flex-direction:column;align-items:stretch;border:0;border-inline-end:1px solid var(--rw-line);background:var(--rw-wash);padding:14px 8px;margin:0;gap:3px;overflow:auto}
 .rw-tab {display:flex;align-items:center;text-align:left;gap:8px;min-width:0;padding:8px 9px;border-radius:6px;white-space:normal}
 .rw-tab:hover {background:var(--rw-paper)}
-.rw-tab[aria-current] {color:var(--rw-accent)!important;background:var(--rw-tint);font-weight:670}
+.rw-tab[aria-current],.rw-tab[data-active=true] {color:var(--rw-accent)!important;background:var(--rw-tint);font-weight:670}
 .rw-tab[aria-current]::after {inset:8px auto 8px 0;width:2px;height:auto}
+.rw-nav-extra:not([hidden]) {display:flex;flex-direction:column;gap:3px}
+.rw-nav-extra .rw-tab {padding-inline-start:14px}
 .rw-nav-icon {flex:none}
 .rw-content {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0}
 .rw-content[data-split="true"] {grid-template-columns:minmax(0,1fr) 7px minmax(0,var(--rw-inspector-width))}
@@ -137,7 +140,15 @@ export const wikiStyles = `
 .rw-crumbs .rw-back {margin:0 4px 0 0}
 .rw-filters {display:grid;gap:7px;padding:11px;margin-bottom:14px;border:1px solid var(--rw-line);border-radius:8px;background:var(--rw-wash)}
 .rw-filter-group,.rw-filter-head,.rw-chat-action,.rw-evidence-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.rw-filter-group [aria-pressed="true"],.rw-palette-modes [aria-pressed="true"] {border-color:var(--rw-accent);color:var(--rw-accent);background:var(--rw-tint)}
+.rw-filter-group [aria-pressed="true"] {border-color:var(--rw-accent);color:var(--rw-accent);background:var(--rw-tint)}
+.rw-search-results-tools {display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-bottom:12px}
+.rw-discussions {display:grid;gap:6px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--rw-line);border-radius:8px}
+.rw-discussions h3 {font-size:14px}
+.rw-discussions ul {display:grid;gap:5px;list-style:none;margin:0;padding:0}
+.rw-discussions li {display:grid;gap:1px}
+.rw-discussion-preview {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.rw-discussion-pages {display:flex;flex-wrap:wrap;gap:6px 10px}
+.rw-reader-evidence .rw-discussions {margin:0;padding:0 0 9px;border:0;border-bottom:1px solid var(--rw-line);border-radius:0}
 .rw-filter-head input {flex:1 1 120px;font-size:12px;padding:4px 8px}
 .rw-filter-head select {flex:none;font-size:12px;padding:4px 7px;max-width:100%}
 .rw-row[aria-current="true"] {background:var(--rw-tint);box-shadow:inset 2px 0 0 var(--rw-accent)}
@@ -149,11 +160,6 @@ export const wikiStyles = `
 .rw-palette header {display:flex;align-items:center;justify-content:space-between}
 .rw-palette h3 {font-size:16px}
 .rw-palette textarea {width:100%;min-height:130px;resize:vertical;padding:10px;border:1px solid var(--rw-line);border-radius:7px;background:var(--rw-wash)}
-.rw-palette-modes,.rw-palette-results {display:flex;gap:5px;flex-wrap:wrap}
-.rw-palette-results {flex-direction:column}
-.rw-palette-results button {border:0;border-radius:6px;background:transparent;text-align:left;padding:7px 8px}
-.rw-palette-results [data-highlight="true"] {background:var(--rw-tint)}
-.rw-palette footer {font-size:11px;color:var(--rw-muted)}
 .rw-toast {position:absolute;z-index:21;inset:auto 18px 18px auto;max-width:calc(100% - 36px);padding:8px 12px;background:var(--rw-paper);color:var(--rw-accent);border:1px solid var(--rw-line);border-radius:8px;box-shadow:0 8px 28px #0002}
 .rw-skeleton {display:grid;gap:8px}
 .rw-skeleton > div {display:grid;gap:7px;border:1px solid var(--rw-line);padding:13px;border-radius:8px}
@@ -171,17 +177,19 @@ export const wikiStyles = `
 @container (max-width: 680px) {
   .rw-view > .rw-header {padding:9px 12px}
   .rw-workspace,.rw-view[data-collapsed="true"] .rw-workspace {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .rw-view .rw-tabs {flex-direction:row;gap:3px;overflow-x:auto;overflow-y:hidden;white-space:nowrap;border:0;border-block-end:1px solid var(--rw-line);padding:4px 7px}
+  .rw-view .rw-tabs {flex-direction:row;flex-wrap:wrap;gap:3px;white-space:nowrap;border:0;border-block-end:1px solid var(--rw-line);padding:4px 7px}
   .rw-tab {flex:none;font-size:12px!important;white-space:nowrap;gap:4px;padding:6px}
   .rw-tab[aria-current]::after {inset:auto 5px 0;height:2px;width:auto}
   .rw-tab .rw-nav-icon {width:16px;height:16px}
   .rw-view[data-collapsed="true"] .rw-tab {padding-inline:8px}
-  .rw-toolbar-search {flex:1 1 200px}
+  .rw-header-actions {flex:1 1 235px}
+  .rw-nav-extra:not([hidden]) {flex-direction:row;flex-wrap:wrap;flex-basis:100%}
+  .rw-nav-extra .rw-tab {padding-inline-start:6px}
   .rw-shortcut {padding-inline:4px}
   .rw-pane .rw-main {padding:13px 12px 28px}
 }
 @container (max-width: 380px) {
   .rw-view > .rw-header {gap:6px}
-  .rw-toolbar-search {flex-basis:100%}
+  .rw-header-actions {flex-basis:100%}
 }
 `

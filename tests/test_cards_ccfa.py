@@ -158,8 +158,9 @@ class CardLedgerTests(unittest.TestCase):
                 },
             },
         ]
-        ref = self.source("teams", "\n".join(map(json.dumps, durable)), "trajectory")
-        self.assertEqual(experience.dispatch(self.db, "experience_distill", ref)["kind"], "lesson")
+        with self.assertRaisesRegex(ValueError, "失败执行轨迹"):
+            self.source("teams", "\n".join(map(json.dumps, durable)), "trajectory")
+        self.assertIsNone(library.get_source_metadata(self.db, "teams"))
         durable.extend(
             [
                 {"type": "tool/call", "data": {"name": "shell", "arguments": {"command": "run-tests"}}},
@@ -256,8 +257,9 @@ class CardLedgerTests(unittest.TestCase):
             {"type": "tool_call", "name": "run", "arguments": {"cmd": "run-tests"}},
             {"role": "tool", "content": "3 tests failed", "exit_code": 0},
         ]
-        ref = self.source("checks", "\n".join(map(json.dumps, records)), "trajectory")
-        self.assertEqual(experience.dispatch(self.db, "experience_distill", ref)["kind"], "lesson")
+        with self.assertRaisesRegex(ValueError, "失败执行轨迹"):
+            self.source("checks", "\n".join(map(json.dumps, records)), "trajectory")
+        self.assertIsNone(library.get_source_metadata(self.db, "checks"))
 
     def test_section_exemplar_audit_and_radar(self):
         ref = self.source(

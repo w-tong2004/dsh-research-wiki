@@ -124,7 +124,7 @@ export function createReaderViews(React, { request, share, button, badge }) {
         .then(result => {
           if (controller.signal.aborted) return
           if (!result?.digest || result.offset !== offset || (routeDigest && result.digest !== routeDigest)) throw new Error('原文版本或位置已变化，请重新打开资料。')
-          setDoc({ digest: result.digest, total: result.total_length, snapshot: result.snapshot, title: result.title || label || name })
+          setDoc({ digest: result.digest, total: result.total_length, snapshot: result.snapshot, title: result.title || label || name, kind:result.kind || route.kind })
           setWindows(new Map([[first, result]]))
           setFrame({ top: first * 1900, height: 620 })
           const readOutline = request('sections', { source_id: name, digest: result.digest }, controller.signal)
@@ -330,7 +330,7 @@ export function createReaderViews(React, { request, share, button, badge }) {
             h('span', { className: 'rw-meta' }, (visible + 1) + ' / ' + count),
             button('下一段', () => goTo((visible + 1) * READER_CHARS), 'rw-btn', { disabled: visible + 1 >= count }))),
         h('aside', { className: 'rw-reader-side rw-reader-evidence', 'aria-label': '关联证据' },
-          related,
+          related?.(doc),
           h('h3', null, physical ? '本页证据' : '本段证据'),
           nearby?.length ? nearby.map(item => h('article', { key: item.ordinal, className: 'rw-reader-citation' },
             badge(item.review_status),

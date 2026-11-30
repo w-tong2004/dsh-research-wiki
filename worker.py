@@ -365,6 +365,7 @@ def dispatch(request):
         return {"library_path": db, **library.status(db, **args)}
     handlers = {
         "commit": library.commit, "compare": library.compare, "search": search_library, "page": library.page,
+        "discussion_notes": library.discussion_notes, "discussion_save": library.discussion_save,
         "progress": library.progress, "checkpoint": library.checkpoint, "finalize": library.finalize,
         "review": library.review, "add_alias": knowledge.add_alias, "remove_alias": knowledge.remove_alias,
         "list_aliases": knowledge.list_aliases, "vocabulary": knowledge.vocabulary,

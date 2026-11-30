@@ -58,6 +58,38 @@ class RevisionsTest(unittest.TestCase):
         self.assertEqual(finished["status"], "ready")
         self.assertIn("table of contents", library.get_source_metadata(self.db, "paper")["no_findings_reason"])
 
+    def test_discussion_notes_are_linked_to_a_specific_paper_revision(self):
+        original = "The evaluation uses a fixed budget."
+        paper = self.stage(original)
+        self.ack(self.read(original), [], "description only")
+        library.finalize(self.db, "paper", paper["digest"])
+        self.assertEqual(library.discussion_notes(self.db, "paper")["notes"], [])
+        note = library.discussion_save(self.db, "paper", paper["digest"], "讨论判断：预算限制了结论范围。")
+        replay = library.discussion_save(self.db, "paper", paper["digest"], "讨论判断：预算限制了结论范围。\r\n")
+        self.assertEqual(note["source_id"], replay["source_id"])
+        self.assertFalse(replay["changed"])
+        self.assertEqual(note["status"], "ready")
+        self.assertEqual(note["entry_count"], 0)
+        self.assertEqual(library.page(self.db, "source", "paper")["discussions"][0]["source_id"], note["source_id"])
+        self.assertEqual(library.read_source(self.db, note["source_id"])["content"], "讨论判断：预算限制了结论范围。")
+        with self.assertRaisesRegex(ValueError, "discussion_save"):
+            library.put(self.db, note["source_id"], "paper", "Wrong kind", "Other text", digest("Other text"))
+        changed = library.discussion_save(self.db, "paper", paper["digest"], "待核对：测试集覆盖率。",
+                                          source_id=note["source_id"], expected_digest=note["digest"])
+        self.assertEqual(changed["source_id"], note["source_id"])
+        with self.assertRaisesRegex(ValueError, "digest has changed"):
+            library.discussion_save(self.db, "paper", paper["digest"], "Lost concurrent edit",
+                                    source_id=note["source_id"], expected_digest=note["digest"])
+        updated = self.stage("The updated version uses a different budget.")
+        self.assertTrue(library.discussion_notes(self.db, "paper")["notes"][0]["paper_changed"])
+        clarified = library.discussion_save(self.db, "paper", updated["digest"], "待核对：原来的测试集覆盖率。",
+                                            source_id=note["source_id"], expected_digest=changed["digest"])
+        self.assertEqual(clarified["paper_digest"], paper["digest"])
+        with self.assertRaisesRegex(ValueError, "paper revision has changed"):
+            library.discussion_save(self.db, "paper", paper["digest"], "Old revision")
+        self.assertTrue(library.remove(self.db, "paper", expected_digest=updated["digest"]))
+        self.assertEqual(library.read_source(self.db, note["source_id"])["content"], "待核对：原来的测试集覆盖率。")
+
     def test_staged_update_keeps_old_publication_and_rejects_stale_work(self):
         old, new = "The initial study used an older setup.", "The new study changed the setup."
         self.stage(old)

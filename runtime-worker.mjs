@@ -14,7 +14,7 @@ export function defaultPython() {
   return candidates.find(path => existsSync(path)) ?? (process.platform === 'win32' ? 'python' : 'python3')
 }
 
-const readActions = new Set(['read', 'progress', 'status', 'page', 'graph', 'compare', 'search',
+const readActions = new Set(['read', 'progress', 'status', 'page', 'discussion_notes', 'graph', 'compare', 'search',
   'graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence',
   'batch_overview', 'batch_targets', 'job_status', 'index_status', 'disagreement_overview', 'scan_next',
   'list_aliases', 'list_disagreements', 'read_disagreement', 'sections',

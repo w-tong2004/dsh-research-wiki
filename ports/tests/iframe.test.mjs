@@ -7,6 +7,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import project from '../../package.json' with { type: 'json' }
 import { buildBrowserHtml } from '../browser/build.mjs'
 
 const chrome = [process.env.WIKI_TEST_CHROMIUM,
@@ -27,13 +28,15 @@ async function clickThrough(withoutWebGL) {
   }
   const includes = fragment => wait(() => document.body.innerText.includes(fragment), fragment)
   const click = async label => (await wait(() => [...document.querySelectorAll('button')]
-    .find(b => !b.disabled && b.innerText.includes(label)), label)).click()
+    .find(b => !b.disabled && b.getClientRects().length && b.innerText.includes(label)), label)).click()
   const expect = (condition, message) => { if (!condition) throw new Error(message) }
   const type = (input, value) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }
   const finder = () => document.querySelector('input[aria-label="搜索图中节点"]')
+  const searchBox = () => document.querySelector('input[aria-label="搜索经验库"]')
+  const searchMode = name => [...document.querySelectorAll('[aria-label="检索方式"] button')].find(button => button.innerText === name)
   const mode = name => [...document.querySelectorAll('[aria-label="全库概览图模式"] button')].find(button => button.innerText === name)
   const three = () => document.querySelector('[data-renderer="3d"] canvas')
   const relation = id => document.querySelector('[data-graph-edge="' + id + '"]')
@@ -65,11 +68,23 @@ async function clickThrough(withoutWebGL) {
     expect(!document.documentElement.scrollWidth || document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow')
     expect(document.documentElement.style.colorScheme === 'dark', 'host theme ignored')
     expect(document.documentElement.style.getPropertyValue('--color-text-primary') === '#ddeeff', 'host token ignored')
+    const focusSearch = searchBox().focus
+    let requestedFocus = false
+    searchBox().focus = () => { requestedFocus = true }
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
-    const palette = await wait(() => document.querySelector('[role="dialog"][aria-label="统一检索"]'), 'search palette')
-    palette.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    await wait(() => !document.querySelector('[role="dialog"][aria-label="统一检索"]'), 'search palette closed')
+    searchBox().focus = focusSearch
+    expect(requestedFocus, 'Ctrl+K targets the single search input')
+    expect(!document.querySelector('[aria-label="统一检索"]'), 'shortcut opened a duplicate search')
+    await wait(() => document.querySelector('.rw-header-task')?.getAttribute('aria-label') === '任务，1 项失败',
+      'failed count in the header')
+    expect(!document.querySelector('button[aria-label="研究课题"]').getClientRects().length, 'secondary navigation is open by default')
     await click('示例草稿')
+    await includes('第一段原文')
+    await click('关联证据')
+    await includes('草稿讨论摘要')
+    await click('草稿讨论要点')
+    await includes('草稿讨论要点正文')
+    await click('‹ 返回')
     await includes('第一段原文')
     await click('下一段')
     await includes('最后一段原文')
@@ -78,8 +93,14 @@ async function clickThrough(withoutWebGL) {
     await click('来源目录')
     await includes('检查章节')
     await click('资料')
-    await includes('已发布笔记')
-    await click('已发布笔记')
+    await includes('已发布论文')
+    await click('已发布论文')
+    await includes('发布摘要')
+    await includes('已发布论文讨论摘要')
+    await includes('论文已更新，引用的是旧版本')
+    await click('已发布论文讨论要点')
+    await includes('已发布论文讨论要点正文')
+    await click('‹ 返回')
     await includes('发布摘要')
     expect(!zoteroButtons().length, 'unlinked source exposes Zotero launch')
     const localGraph = await wait(() => document.querySelector('.rw-graph-local > summary'), 'local graph on source detail')
@@ -107,7 +128,7 @@ async function clickThrough(withoutWebGL) {
     await includes('旧版原文')
     await click('阅读最新原文')
     await includes('修订版正文')
-    const input = document.querySelector('input[aria-label="搜索经验库"]')
+    const input = searchBox()
     type(input, '关键词')
     await wait(() => !input.form.querySelector('button').disabled, 'search enabled')
     input.form.querySelector('button').click()
@@ -117,7 +138,8 @@ async function clickThrough(withoutWebGL) {
     await click('‹ 返回')
     await click('混合检索')
     await includes('没有找到匹配证据')
-    const zoteroSearch = document.querySelector('input[aria-label="搜索经验库"]')
+    searchMode('关键词').click()
+    const zoteroSearch = searchBox()
     type(zoteroSearch, 'Zotero 测试')
     await wait(() => !zoteroSearch.form.querySelector('button').disabled, 'Zotero search enabled')
     zoteroSearch.form.querySelector('button').click()
@@ -128,18 +150,25 @@ async function clickThrough(withoutWebGL) {
     await includes('无法打开 Zotero，可复制链接后使用。')
     await wait(() => [...document.querySelectorAll('button')].find(button => button.innerText === '复制 Zotero 链接'),
       'copy fallback after the Zotero launch failure')
-    await click('找相关论文')
-    const discoveryInput = document.querySelector('.rw-discovery-form input')
+    const discoveryInput = searchBox()
     type(discoveryInput, '研究检索')
     await wait(() => !discoveryInput.form.querySelector('button').disabled, 'discovery enabled')
     discoveryInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }))
     await new Promise(resolve => setTimeout(resolve, 40))
-    expect(!document.body.innerText.includes('当前未找到匹配论文'), 'composing Enter submitted early')
+    expect(document.body.innerText.includes('Zotero 测试论文'), 'composing Enter submitted early')
     discoveryInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await includes('草稿命中')
+    searchMode('语义找论文').click()
     await includes('当前未找到匹配论文')
     await click('关系图')
     await wait(finder, 'global graph search')
     expect(mode('2D').getAttribute('aria-pressed') === 'true', 'overview did not start in 2D')
+    const graphOptions = document.querySelector('.rw-network-options')
+    expect(graphOptions && !graphOptions.open, 'advanced graph options should start collapsed')
+    expect(!document.querySelector('[aria-label="邻域范围"]'), 'hop selectors appeared before selecting a node')
+    graphOptions.querySelector('summary').click()
+    expect(document.querySelector('[aria-label="搜索全库关系"]').getClientRects().length > 0, 'advanced graph search is unreachable')
+    graphOptions.querySelector('summary').click()
     expect(!relation('relation-domain'), 'community was loaded before expansion')
     mode('3D').click()
     const canvas = await wait(three, 'initialized 3D canvas')
@@ -148,14 +177,18 @@ async function clickThrough(withoutWebGL) {
     await selectNode('合成研究领域')
     await click('展开子社区')
     await wait(() => relation('relation-domain'), 'expanded subcommunity relation')
+    parent.postMessage({ fixtureWideCanvas: true }, '*')
+    await wait(() => innerWidth >= 900 && canvas.getBoundingClientRect().width > 460, 'wide canvas for projected edge selection')
     canvas.scrollIntoView({ block: 'center' })
     document.querySelector('[aria-label="适应画布"]').click()
     const stage = canvas.closest('[data-renderer="3d"]')
     const scene = canvas.parentElement
+    let attempts = 0
     const clickCascade = await wait(() => {
       const labels = [...stage.querySelectorAll('.rw-network-three-label')]
       const root = labels.find(label => label.textContent === '合成研究领域')?.getBoundingClientRect()
       const child = labels.find(label => label.textContent === '合成子社区')?.getBoundingClientRect()
+      if (++attempts % 24 === 0) document.querySelector('[aria-label="向右旋转"]').click()
       if (!root || !child || Math.hypot(root.x - child.x, root.y - child.y) < 32) return
       // With only one link visible, its midpoint is between the two projected endpoint labels.
       const position = { clientX: (root.x + child.x) / 2 - 8, clientY: (root.y + child.y) / 2 + 8,
@@ -190,6 +223,7 @@ async function clickThrough(withoutWebGL) {
     expect(inspector()?.innerText.includes('旧版原文'), 'switch to 3D lost selected relation evidence')
     await click('查看这段原文')
     await wait(() => document.querySelector('mark')?.textContent === '旧版原文', 'highlighted evidence from the 3D overview')
+    await click('更多')
     await click('研究课题')
     await includes('浏览器测试课题')
     await click('浏览器测试课题')
@@ -206,7 +240,7 @@ async function clickThrough(withoutWebGL) {
     await includes('待提炼 3 份，其中失败 1 份。')
     await includes('已完成 2 / 3 份资料 · 4 个索引块')
     await includes('已扫描 1 / 3 篇已发布论文。')
-    expect(document.querySelector('.rw-tab[aria-current="page"]')?.innerText === '任务', 'tasks tab not active')
+    expect(document.querySelector('.rw-header-task[aria-current="page"]'), 'tasks button not active')
     expect(!document.body.innerText.includes('逐篇保存扫描进度'), 'closed prompt visible')
     const scanPrompt = [...document.querySelectorAll('summary')].find(summary => summary.innerText === '继续扫描的对话指令')
     scanPrompt.click()
@@ -222,7 +256,7 @@ async function clickThrough(withoutWebGL) {
 }
 
 // The host proxies tools/call and deliberately never exposes its origin to the app.
-function hostScript() {
+function hostScript(expectedVersion) {
   const iframe = document.querySelector('iframe')
   const methods = []
   let inFlight = 0
@@ -232,13 +266,17 @@ function hostScript() {
     await fetch('/result', { method: 'POST', body: JSON.stringify({ result, methods, peak, zoteroLaunches }) })
   }
   addEventListener('message', async ({ data: msg, source }) => {
+    if (msg.fixtureWideCanvas === true && source === iframe.contentWindow) {
+      iframe.style.width = '930px'
+      return
+    }
     if (source !== iframe.contentWindow) return
     if (msg.fixtureResult) return finish(msg.fixtureResult)
     if (!msg.method) return
     methods.push(msg.method)
     const reply = result => source.postMessage({ jsonrpc: '2.0', id: msg.id, result }, '*')
     if (msg.method === 'ui/initialize') {
-      if (msg.params.appInfo.version !== '0.10.0') return finish('unexpected app version')
+      if (msg.params.appInfo.version !== expectedVersion) return finish('unexpected app version')
       return reply({
       protocolVersion: '2026-01-26', hostInfo: { name: 'test-host', version: '1' },
       hostCapabilities: { serverTools: {}, message: { text: {} } },
@@ -250,6 +288,7 @@ function hostScript() {
       if (msg.params?.role !== 'user' || submitted?.type !== 'text' || !submitted.text.includes('研究经验库')) {
         return finish('invalid user message')
       }
+      await fetch('/advance', { method: 'POST' })
       source.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/host-context-changed',
         params: { theme: 'light', styles: { variables: { '--color-text-primary': null } } } }, '*')
       return reply({})
@@ -278,11 +317,15 @@ function hostScript() {
   iframe.src = '/view'
 }
 
-function fixture() {
+function fixture(getScanRemaining) {
   const sources = [
     { source_id: 'draft', title: '示例草稿', kind: 'paper', status: 'pending', digest: '2'.repeat(64), entry_count: 0 },
-    { source_id: 'ready', title: '已发布笔记', kind: 'note', status: 'pending', digest: '3'.repeat(64), published_digest: '1'.repeat(64), pending_update: true, entry_count: 0 },
+    { source_id: 'ready', title: '已发布论文', kind: 'paper', status: 'pending', digest: '3'.repeat(64), published_digest: '1'.repeat(64), pending_update: true, entry_count: 0 },
   ]
+  const discussions = {
+    draft: { source_id: 'draft-discussion', digest: '4'.repeat(64), title: '草稿讨论要点', preview: '草稿讨论摘要' },
+    ready: { source_id: 'ready-discussion', digest: '5'.repeat(64), title: '已发布论文讨论要点', preview: '已发布论文讨论摘要', paper_changed: true },
+  }
   const full = '第一段原文' + '换行正文。\n'.repeat(1600) + '关键词' + '最后一段原文'
   const sourceNode = { id: 'source:ready', type: 'source', label: sources[1].title, source_id: 'ready', digest: sources[1].published_digest, paper_count: 1 }
   const methodNode = { id: 'method:fixture', type: 'method', label: '合成方法', paper_count: 1 }
@@ -297,22 +340,24 @@ function fixture() {
   const memberRelation = { id: 'relation-member', source: methodNode.id, target: communityNode.id, type: 'member_of', directed: true, support_count: 1 }
   const gapRelation = { id: 'relation-gap', source: sourceNode.id, target: gapNode.id, type: 'identifies_gap', directed: true, support_count: 1 }
   let firstDifferences = true
-  let scanRemaining = 3
   return ({ action, args }) => {
     switch (action) {
       case 'status': return { sources, counts: { ready: 0, pending: 2 } }
       case 'job_status': return { pending: 3, failed: 1, index: { indexed_sources: 2, total_sources: 3, indexed_passages: 4 },
-        disagreement_scan: { total: 3, remaining: --scanRemaining } }
+        disagreement_scan: { total: 3, remaining: getScanRemaining() } }
       case 'page':
         assert.equal(args.include_entries, true)
-        return { title: '已发布笔记', pending_update: true, summary: '发布摘要', entry_count: 0, entries: [], related_pages: [] }
+        return { title: '已发布论文', pending_update: true, summary: '发布摘要', entry_count: 0, entries: [], related_pages: [],
+          ...(args.name === 'ready' && { discussions: [discussions.ready] }) }
+      case 'discussion_notes': return { notes: discussions[args.paper_id] ? [discussions[args.paper_id]] : [], next_offset: null }
       case 'read': {
+        const discussion = Object.values(discussions).find(item => item.source_id === args.source_id)
         const draft = args.source_id === 'draft'
         const obsolete = !draft && args.digest === sources[1].published_digest
-        const original = draft ? full : obsolete ? '旧版原文' : '修订版正文'
+        const original = discussion ? discussion.title + '正文' : draft ? full : obsolete ? '旧版原文' : '修订版正文'
         const offset = args.offset || 0, content = original.slice(offset, offset + args.limit), end = offset + content.length
         return { content, offset, end_offset: end, total_length: original.length, next_offset: end < original.length ? end : null,
-          digest: args.digest || sources[1].digest, snapshot: obsolete ? 'published' : 'current' }
+          digest: args.digest || sources[1].digest, kind: discussion ? 'note' : 'paper', snapshot: obsolete ? 'published' : 'current' }
       }
       case 'sections': return { sections: [{ title: '检查章节', ordinal: 0, start: 0 }] }
       case 'search':
@@ -376,7 +421,8 @@ function fixture() {
 async function checkIframe(t, withoutWebGL = false) {
   const page = await buildBrowserHtml()
   const profile = await mkdtemp(join(tmpdir(), 'research-wiki-iframe-'))
-  const query = fixture()
+  let scanRemaining = 2
+  const query = fixture(() => scanRemaining)
   const finished = Promise.withResolvers()
   const server = createServer(async (req, res) => {
     const chunks = []
@@ -386,6 +432,7 @@ async function checkIframe(t, withoutWebGL = false) {
       try { return res.end(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(query(json())) }] })) }
       catch (e) { return res.end(JSON.stringify({ isError: true, content: [{ type: 'text', text: e.message }] })) }
     }
+    if (req.url === '/advance') { scanRemaining = 1; return res.end('ok') }
     if (req.url === '/result') { finished.resolve(json()); return res.end('ok') }
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     if (req.url === '/view') {
@@ -393,12 +440,13 @@ async function checkIframe(t, withoutWebGL = false) {
       const end = page.lastIndexOf('</body>')
       return res.end(page.slice(0, end) + '<script>(' + clickThrough + ')(' + withoutWebGL + ')</script>' + page.slice(end))
     }
-    res.end('<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:340px;height:490px"></iframe><script>(' + hostScript + ')()</script>')
+    res.end('<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:340px;height:490px"></iframe><script>(' + hostScript +
+      ')(' + JSON.stringify(project.version) + ')</script>')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const graphics = withoutWebGL ? ['--disable-webgl'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-  const browser = spawn(chrome, ['--headless', ...graphics, '--disable-dev-shm-usage',
+  const browser = spawn(chrome, ['--headless', '--window-size=1000,650', ...graphics, '--disable-dev-shm-usage',
     '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile,
     'http://127.0.0.1:' + server.address().port], { windowsHide: true, stdio: 'ignore' })
   browser.once('error', error => finished.reject(error))

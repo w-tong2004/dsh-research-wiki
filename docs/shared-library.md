@@ -20,12 +20,16 @@ DSH 按 `libraryPath`、`DSH_RESEARCH_WIKI_DB`、默认路径的顺序选库。�
 
 第二行按需设置。Codex 和 Antigravity 可直接登记你选中的文字。如需通过对话导入磁盘上的 PDF、Markdown 或 TXT，先用 `RESEARCH_WIKI_IMPORT_ROOTS_JSON` 声明可以读取的目录。`wiki_query` 的 `import_scopes` 列出目录序号，`wiki_ingest` 的 `import_file` 接收目录序号和相对路径。需要指定 Python 时，可设置 `DSH_RESEARCH_WIKI_PYTHON`。
 
-## 用一条临时笔记验证
+## 用独立测试库验证
+
+准备一份独立的临时 SQLite 路径。在 DSH 的插件设置填入该路径作为 `libraryPath`，在 Codex 和 Antigravity 的插件配置里将 `DSH_RESEARCH_WIKI_DB` 指向同一文件。重新加载客户端后，再导入示例论文或创建临时笔记。
 
 1. 在 DSH 的可写对话中说“保存一条临时测试笔记，正文是‘跨端核验第一版’，给我来源编号”。
 2. 在 Codex 给出这个编号，让它读出原文，再沿用编号把正文改成“跨端核验第二版”。
 3. 在 Antigravity 给出同一个编号，核对是否读到“第二版”。试验完可以在对话里明确要求删除这条临时来源。
 4. 回到 DSH 或 Codex 刷新资料页，核对结果。移除库中的来源会同步反映在共用库里，导入时使用的原始文件仍留在磁盘。
+
+用 0.11.0 验收论文讨论要点时，在 DSH 可写对话中说“把刚才关于《示例论文》的三个要点存到这篇论文下面”。到 Codex 和 Antigravity 查看同一篇论文下的「讨论要点」，或者在对话中请求读回。
 
 资料页适合浏览与搜索，增删改在可写对话中执行。如果资料改动后页面还显示旧内容，可点击「刷新」。更新或移除时如果版本已经变化，先重新读取并核对目标。
 

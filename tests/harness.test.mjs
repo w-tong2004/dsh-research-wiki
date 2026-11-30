@@ -8,7 +8,7 @@ import { apply } from '../index.mjs'
 
 // Exercise the registered tools and the real worker with a controlled model.
 // The adapter deliberately emits an unsupported claim so that the audit path is observable.
-function mount(folder, db, counts) {
+function mount(folder, db, counts, mode = 'workspace-write') {
   const tools = new Map()
   const llm = {
     async *stream(request) {
@@ -46,10 +46,12 @@ function mount(folder, db, counts) {
   apply({
     inject(services, install) { if (services.includes('tools')) install(this) },
     tools: { register(t) { tools.set(t.name, t) } }, llm,
-    sandboxPolicy: { resolve: () => ({ mode: 'workspace-write', workspaceRoot: folder }) },
+    sandboxPolicy: { resolve: () => ({ mode, workspaceRoot: folder }) },
   }, { libraryPath: db, legacyTools: true })
   const exec = { agent: { options: { provider: 'fixture', model: 'controlled' }, session: {} }, signal: new AbortController().signal }
-  return (action, args) => tools.get('research_wiki_'+action).execute(args, exec)
+  return (action, args, group) => group
+    ? tools.get(group).execute({ action, args }, exec)
+    : tools.get('research_wiki_'+action).execute(args, exec)
 }
 
 test('the native browser reads the local library and exposes paper discovery', async () => {
@@ -107,6 +109,44 @@ test('the native browser reads the local library and exposes paper discovery', a
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+})
+
+test('Harness saves selected paper discussion notes without model processing', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'dsh-discussion-'))
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }))
+  const db = join(folder, 'library.sqlite3')
+  const counts = { extract: 0, audit: 0, compare: 0 }
+  const call = mount(folder, db, counts)
+  const paper = await call('import', {
+    source_id: 'discussion-paper', title: 'Paper A', kind: 'paper', content: 'Recovery increased.', extract: false,
+  }, 'wiki_ingest')
+  const selection = {
+    paper_id: paper.source_id, paper_digest: paper.digest,
+    content: 'Open question: does the recovery improvement depend on the retrieval budget?',
+  }
+
+  const readOnly = mount(folder, db, counts, 'read-only')
+  await assert.rejects(readOnly('discussion_save', selection, 'wiki_ingest'), /requires a writable Harness session/)
+  assert.deepEqual((await readOnly('discussion_notes', { paper_id: paper.source_id }, 'wiki_query')).notes, [])
+
+  const note = await call('discussion_save', selection, 'wiki_ingest')
+  assert.equal(note.kind, 'note')
+  assert.equal(note.status, 'ready')
+  const listed = await readOnly('discussion_notes', { paper_id: paper.source_id }, 'wiki_query')
+  assert.deepEqual(listed.notes.map(item => item.source_id), [note.source_id])
+  const saved = await readOnly('read', { source_id: note.source_id, digest: note.digest }, 'wiki_query')
+  assert.equal(saved.content, selection.content)
+  assert.deepEqual(counts, { extract: 0, audit: 0, compare: 0 })
+})
+
+test('Harness refuses failed trajectories before adding them to the library', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'dsh-failed-trajectory-'))
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }))
+  const call = mount(folder, join(folder, 'library.sqlite3'), { extract: 0, audit: 0, compare: 0 })
+  await assert.rejects(call('import', {
+    source_id: 'failed-run', kind: 'trajectory', content: '$ run-tests\nExit code: 1', extract: false,
+  }, 'wiki_ingest'), /失败执行轨迹/)
+  assert.deepEqual((await call('status', {}, 'wiki_query')).sources, [])
 })
 
 test('Harness model processing resumes locally and persists reviewed cross-paper differences', async () => {

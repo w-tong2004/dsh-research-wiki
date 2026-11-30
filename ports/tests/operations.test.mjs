@@ -36,6 +36,26 @@ test('title search finds pending current revisions without fabricating a passage
   assert.equal((await call('wiki_query','read',{source_id:current.source_id,digest:current.digest})).content,'Second text.')
 })
 
+test('linked discussion notes can be read from independently connected clients', async t => {
+  const {call,db} = await fixture(t)
+  const otherRuntime = createWorkerRuntime({python:process.env.DSH_RESEARCH_WIKI_PYTHON || defaultPython(),db})
+  t.after(() => otherRuntime.dispose())
+  const otherHost = createOperations({runtime:otherRuntime})
+  const paper = await call('wiki_ingest','import',{source_id:'discussion-paper',title:'Paper',kind:'paper',content:'A fixed budget.'})
+  const otherPaper = await call('wiki_ingest','import',{source_id:'another-paper',title:'Paper',kind:'paper',content:'A different study.'})
+  const fields = {paper_id:paper.source_id,paper_digest:paper.digest,content:'待核对：预算改变时能否复用。'}
+  const note = await call('wiki_ingest','discussion_save',fields)
+  const listed = await otherHost('wiki_query',{action:'discussion_notes',args:{paper_id:paper.source_id}})
+  assert.deepEqual(listed.notes.map(row=>row.source_id),[note.source_id])
+  const read = await otherHost('wiki_query',{action:'read',args:{source_id:note.source_id,digest:note.digest}})
+  assert.equal(read.content,fields.content)
+  assert.deepEqual((await call('wiki_query','discussion_notes',{paper_id:otherPaper.source_id})).notes,[])
+  await assert.rejects(call('wiki_ingest','import',{
+    source_id:'failed-log',kind:'trajectory',content:'$ run-tests\n3 tests failed',
+  }),/失败执行轨迹/)
+  assert.equal((await call('wiki_query','status')).sources.some(source=>source.source_id==='failed-log'),false)
+})
+
 test('manual extraction requires genuine coverage and only publishes unreviewed findings', async t => {
   const {call,db} = await fixture(t)
   assert.equal(tools.find(t=>t.name==='wiki_query').annotations.readOnlyHint,true)

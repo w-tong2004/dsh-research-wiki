@@ -50,8 +50,8 @@ const scanReview = object({
 }, ['pair', 'reason'])
 const descriptions = {
   wiki_query: 'Read the local research library, original evidence, projects and task progress. Use help for the arguments to an action.',
-  wiki_ingest: 'Save a selected source, then use wiki_query.read, checkpoint every passage and finalize its revision. Manual findings remain unreviewed.',
-  wiki_curate: 'Create a grounded success or failure card from an imported execution trace, or record evidence of a separate reuse.',
+  wiki_ingest: 'Save selected sources or discussion takeaways linked to a paper. For source extraction, read and checkpoint every passage before finalizing.',
+  wiki_curate: 'Create a grounded experience card or record evidence of a separate reuse.',
   wiki_ccfa: 'Write research projects, claims and writing exemplars. Read existing records and audit a draft with wiki_query.',
   wiki_index: 'Build one bounded batch of the local search index. Inspect coverage using wiki_query.index_status.',
   wiki_jobs: 'Continue a user-requested cross-paper disagreement scan in this conversation. Read and evaluate the grounded evidence for each candidate pair before committing that paper. Progress is shared with DSH.',
@@ -73,6 +73,7 @@ const actions = {
     progress: op('Inspect a source and its first uncovered character offset.', { source_id: id, ...rows, include_entries: bool }, ['source_id']),
     sections: op('Read the document outline and bibliography.', revision, ['source_id']),
     page: op('Open an evidence-backed page.', { page_type: choice('source','problem','method','gap','claim'), name: id, ...rows, include_entries: bool }, ['page_type','name']),
+    discussion_notes: op('List notes linked to one selected paper. Read a returned note to include it in the conversation.', { paper_id: id, ...rows }, ['paper_id']),
     graph: op('Return evidence graph nodes and edges. Set overview=true for a compact index of published sources and their evidence links.', { query, limit, overview: bool }),
     graph_hierarchy: op('Browse domains, communities and ungrouped graph nodes.', rows),
     graph_neighbors: op('Expand the one- or two-hop neighborhood of a stable node or wiki page.', {
@@ -103,6 +104,9 @@ const actions = {
     import_scopes: op('List IDs and names of locally configured document import folders.'),
   },
   wiki_ingest: {
+    discussion_save: op('Save only the takeaways the user explicitly selected from their discussion of one paper, up to 6000 characters. Separate verified paper evidence, discussion judgments, and open questions. Read the paper to get its current digest. An edit requires the note source_id and expected_digest.', {
+      paper_id: id, paper_digest: digest, content: text(12000), source_id: id, expected_digest: digest,
+    }, ['paper_id','paper_digest','content']),
     import: op('Register selected inline text under a stable ID. Changing its content, title or kind requires expected_digest from wiki_query.read. An identical retry succeeds.', { source_id: id, expected_digest: digest, title: text(), kind, content: text(2_000_000) }, ['source_id','content']),
     import_file: op('Import a selected PDF, Markdown or TXT under a configured root. scope is a 1-based ID from wiki_query.import_scopes.', { scope: integer(1), relative_path: text(4096), source_id: id, title: text(), kind, verify: bool }, ['scope','relative_path']),
     checkpoint: op('Save one current read range. Copy end_offset into end. Each finding needs an exact quote and a claim, gap, problem or method. Give no_findings_reason when entries is empty.', {

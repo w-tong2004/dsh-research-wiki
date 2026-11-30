@@ -50,6 +50,13 @@ _FILES_SQL = """
         excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1))
     )
 """
+_DISCUSSIONS_SQL = """
+    CREATE TABLE IF NOT EXISTS paper_discussions (
+        note_id TEXT PRIMARY KEY REFERENCES sources(source_id) ON DELETE CASCADE,
+        paper_id TEXT NOT NULL REFERENCES sources(source_id) ON DELETE CASCADE,
+        paper_digest TEXT NOT NULL
+    )
+"""
 _SOURCE = "s.source_id, s.kind, s.title, s.digest"
 _PUBLISHED = f"{_SOURCE}, s.current_digest, s.pending_update"
 _ENTRY = "e.ordinal, e.problem, e.method, e.gap, e.claim, e.condition, e.evidence, e.evidence_start, e.interpretation"
@@ -253,7 +260,8 @@ def _check_expected_digest(previous, expected_digest):
 
 def put(db: str, source_id: str, kind: str, title: str, content: str, digest: str,
         file_info: dict | None = None, page_ranges: list[dict] | None = None, *,
-        connection: sqlite3.Connection | None = None, expected_digest: str | None = None) -> dict:
+        connection: sqlite3.Connection | None = None, expected_digest: str | None = None,
+        discussion: bool = False) -> dict:
     """Stage new text while keeping the most recently published snapshot queryable."""
     source_id = _text(source_id, "source_id")
     kind = _text(kind, "kind").strip()
@@ -262,6 +270,10 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
     digest = _digest(digest)
     if hashlib.sha256(content.encode("utf-8")).hexdigest() != digest:
         raise ValueError("digest does not match the UTF-8 content")
+    if kind == "trajectory":
+        from . import trajectory
+        if trajectory.fold(content, 0, len(content))["outcome"] != "success":
+            raise ValueError("失败执行轨迹请留在原实验目录。经验库只接受有明确成功结果的执行轨迹。")
     ranges = revisions.page_ranges(page_ranges, len(content))
     if file_info is not None:
         if not isinstance(file_info, dict):
@@ -294,6 +306,11 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
                 raise ValueError("file registration changed while importing; retry the import")
         previous = _metadata(conn, source_id)
         _check_expected_digest(previous, expected_digest)
+        if not discussion and _has_table(conn, "paper_discussions") and conn.execute(
+            "SELECT 1 FROM paper_discussions WHERE note_id = ?", (source_id,)
+        ).fetchone():
+            if not previous or (kind, title, digest) != (previous["kind"], previous["title"], previous["digest"]):
+                raise ValueError("Use discussion_save to update a paper's linked discussion note.")
         changed = previous is None or previous["digest"] != digest
         if changed:
             revisions.preserve_publication(conn, source_id)
@@ -630,6 +647,78 @@ def get_source_metadata(db: str, source_id: str) -> dict | None:
     source_id = _text(source_id, "source_id")
     with _connection(db) as conn:
         return _metadata(conn, source_id) if conn else None
+
+
+def _discussion_rows(conn, paper_id: str, paper_digest: str, limit: int, offset: int) -> list[dict]:
+    if not _has_table(conn, "paper_discussions"):
+        return []
+    return [{**dict(row), "paper_changed": bool(row["paper_changed"])} for row in conn.execute("""
+        SELECT s.source_id, s.title, s.digest, s.updated_at, substr(s.content, 1, 160) AS preview, d.paper_digest,
+            d.paper_digest != ? AS paper_changed
+        FROM paper_discussions d JOIN sources s ON s.source_id = d.note_id
+        WHERE d.paper_id = ? ORDER BY s.updated_at DESC, s.source_id LIMIT ? OFFSET ?
+    """, (paper_digest, paper_id, limit, offset))]
+
+
+def discussion_notes(db: str, paper_id: str, limit: int = 20, offset: int = 0) -> dict:
+    paper_id = _text(paper_id, "paper_id")
+    limit = _integer(limit, "limit", 1, 100)
+    offset = _integer(offset, "offset", 0, 2**63 - 1)
+    with _connection(db) as conn:
+        paper = _metadata(conn, paper_id) if conn else None
+        if paper is None or paper["kind"] != "paper":
+            raise ValueError("Select an existing paper by its source_id.")
+        notes = _discussion_rows(conn, paper_id, paper["digest"], limit + 1, offset)
+        return {"paper_id": paper_id, "paper_digest": paper["digest"], "notes": notes[:limit],
+                "next_offset": offset + limit if len(notes) > limit else None}
+
+
+def discussion_save(db: str, paper_id: str, paper_digest: str, content: str,
+                    source_id: str | None = None, expected_digest: str | None = None) -> dict:
+    """Save selected takeaways as a note linked to the paper revision the user discussed."""
+    paper_id = _text(paper_id, "paper_id")
+    paper_digest = _digest(paper_digest)
+    content = _text(content, "content").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not content or len(content) > 6000:
+        raise ValueError("Save 1–6000 characters of selected discussion takeaways.")
+    if (source_id is None) != (expected_digest is None):
+        raise ValueError("An edit requires both the note source_id and its expected_digest.")
+    content_digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    editing = source_id is not None
+    if not editing:
+        key = json.dumps([paper_id, paper_digest, content_digest], ensure_ascii=False)
+        source_id = "paper-discussion:" + hashlib.sha256(key.encode("utf-8")).hexdigest()
+    with _connection(db, write=True) as conn:
+        paper = _metadata(conn, paper_id) if conn else None
+        if paper is None or paper["kind"] != "paper":
+            raise ValueError("Select an existing paper by its source_id.")
+        if paper["digest"] != paper_digest:
+            raise ValueError("The paper revision has changed. Reopen the paper before saving the note.")
+        conn.execute(_DISCUSSIONS_SQL)
+        conn.execute("CREATE INDEX IF NOT EXISTS paper_discussions_by_paper ON paper_discussions(paper_id)")
+        previous = _metadata(conn, source_id)
+        relation = conn.execute("SELECT paper_id, paper_digest FROM paper_discussions WHERE note_id = ?",
+                                (source_id,)).fetchone()
+        if previous and (not relation or relation["paper_id"] != paper_id):
+            raise ValueError("This note source_id is not linked to the selected paper.")
+        pinned_digest = relation["paper_digest"] if relation else paper_digest
+        if previous and previous["digest"] == content_digest:
+            return {**previous, "paper_id": paper_id, "paper_digest": pinned_digest, "changed": False}
+        if editing:
+            _check_expected_digest(previous, expected_digest)
+        elif previous:
+            raise ValueError("This discussion note was edited. Read it before applying another change.")
+        title = f"{paper['title']} · 讨论要点"
+        put(db, source_id, "note", title, content, content_digest, connection=conn, discussion=True)
+        conn.execute("""
+            INSERT INTO paper_discussions (note_id, paper_id, paper_digest) VALUES (?, ?, ?)
+            ON CONFLICT(note_id) DO NOTHING
+        """, (source_id, paper_id, pinned_digest))
+        conn.execute("UPDATE sources SET status = 'ready', updated_at = ? WHERE source_id = ?",
+                     (time.time_ns(), source_id))
+        conn.execute("DELETE FROM prior_publications WHERE source_id = ?", (source_id,))
+        keyword_index.update_summary(conn, source_id)
+        return {**_metadata(conn, source_id), "paper_id": paper_id, "paper_digest": pinned_digest, "changed": True}
 
 
 def status(db: str, limit: int = 50, offset: int = 0, kind: str | None = None,
@@ -1089,6 +1178,10 @@ def page(db: str, page_type: str, name: str, limit: int = 30, offset: int = 0, i
                           entries=[{key: value for key, value in _row_dict(row).items()
                                     if key not in {"total", "summary", "no_findings_reason"}}
                                    for row in rows if row["ordinal"] is not None])
+        if page_type == "source" and rows[0]["kind"] == "paper":
+            paper = _metadata(conn, name)
+            discussions = _discussion_rows(conn, name, paper["digest"], 21, 0)
+            result.update(discussions=discussions[:20], discussions_more=len(discussions) > 20)
         return knowledge.attach_disagreements(conn, result, entry_keys=(
             (r["source_id"], r["digest"], r["ordinal"]) for r in refs
         ))

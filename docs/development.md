@@ -14,7 +14,7 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 
 以下命令从仓库根目录运行，示例使用 PowerShell。
 
-三个客户端共用发布版本号。要重建 0.10.0 的安装包，先检出 `v0.10.0` 标签，再按客户端选择下方命令。
+三个客户端共用发布版本号。当前源码构建 0.11.0。要重建已发布的历史版本，先检出相应的标签，例如 `v0.10.0`。
 
 ## 构建 DSH 安装包
 
@@ -24,7 +24,7 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 npm ci
 New-Item -ItemType Directory -Force dist | Out-Null
 npm pack --pack-destination dist
-tar -tf dist/dsh-research-wiki-0.10.0.tgz
+tar -tf dist/dsh-research-wiki-0.11.0.tgz
 ```
 
 `npm pack` 会先运行 `npm run build:client`，生成带 3D 渲染器的 `client/index.js` 和第三方许可清单。只开发界面时，可以单独运行这个构建命令。生成的 TGZ 可按 [DSH 使用指南](deepseek-harness.md) 安装。
@@ -58,6 +58,8 @@ npm test --prefix ports
 ```
 
 运行 `ports` 测试前安装根目录和 `ports` 的构建依赖。浏览器测试会自动寻找常见位置的 Chrome、Edge 或 Chromium，也可以用 `WIKI_TEST_CHROMIUM` 指定浏览器可执行文件。找不到浏览器时会跳过资料页交互测试。
+
+在桌面客户端做跨端验收时，将三个客户端指向同一个独立测试数据库。导入一篇示例论文，在 DSH 保存选定的讨论要点，再从 Codex 和 Antigravity 的论文详情及对话读回。使用同一条讨论重复保存，检查是否只显示一份关联笔记。[测试库和跨端验收](shared-library.md#用独立测试库验证)
 
 ### 可选的中英混合检索测试
 

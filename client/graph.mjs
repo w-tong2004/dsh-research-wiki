@@ -224,6 +224,8 @@ export const graphStyles = `
 .rw-network-tools form {display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .rw-network-tools input {min-width:0;width:min(100%, 14rem);padding:6px 9px;border:1px solid var(--rw-line);background:var(--rw-paper);border-radius:6px}
 .rw-network-tools .rw-chip[aria-pressed=true] {background:var(--rw-accent);color:var(--rw-paper);border-color:var(--rw-accent)}
+.rw-network-options > summary {width:max-content;cursor:pointer;color:var(--rw-muted)}
+.rw-network-options[open] > .rw-network-tools {margin-top:8px}
 .rw-network-main {display:grid;grid-template-columns:minmax(0,1fr) minmax(210px, 29%);gap:12px;align-items:start}
 .rw-network-stage {position:relative;height:clamp(320px, 53vh, 530px);overflow:hidden;border:1px solid var(--rw-line);border-radius:10px;background:radial-gradient(circle,var(--rw-line) 1px,transparent 1.5px) 0 0/18px 18px,var(--rw-paper)}
 .rw-network-canvas {display:block;width:100%;height:100%;cursor:grab;touch-action:none;outline-offset:-2px}
@@ -806,7 +808,7 @@ export function createGraphViews(React) {
       h(LocalNeighborhood, { key:JSON.stringify([anchor.type, anchor.sourceId, anchor.label, hops]), anchor, hops, request, navigate, open }))
   }
 
-  function Graph({ data, navigate, route, open, request }) {
+  function Graph({ data, navigate, route, open, request, formEvents }) {
     const [find, setFind] = useState(''), [filter, setFilter] = useState(route?.query ?? '')
     const [compact, setCompact] = useState(true), [chosen, choose] = useState(null)
     const [focus, focusOn] = useState(null), [hops, setHops] = useState(1)
@@ -877,39 +879,42 @@ export function createGraphViews(React) {
     const queryGraph = query => navigate({ screen: 'graph', query, mode: 'evidence' })
     return h('section', { className: 'rw-network', 'aria-label': '探索图谱' },
       h('div', { className: 'rw-network-tools' },
-        btn('全库概览', () => navigate({ screen: 'graph', mode: 'overview' }), { 'aria-pressed': overview, className: 'rw-chip' }),
-        h('form', { onSubmit: event => submit(event, () => queryGraph(filter.trim())) },
-          h('input', { value: filter, onChange: event => setFilter(event.target.value), 'aria-label': '筛选关系图', placeholder:'搜索全库关系' }),
-          h('button', { className: 'rw-btn', type: 'submit' }, '筛选关系图')),
-        btn('证据路径图', () => navigate({ screen: 'paths', query: trace }), { disabled: !trace, title: trace || '先输入概念或选择节点' }),
-        ...['problem', 'method'].map(type => btn(graphTypes[type] + '社区', () => navigate({ screen: 'communities', type }), { key: type, className: 'rw-chip' }))),
-      h('div', { className: 'rw-network-tools' },
-        overview ? btn('证据详情图', () => queryGraph(trace), { className: 'rw-chip' }) :
-          h(React.Fragment, null,
-            btn('核心关系', () => mode(true), { 'aria-pressed': compact, className: 'rw-chip' }),
-            btn('完整证据图', () => mode(false), { 'aria-pressed': !compact, className: 'rw-chip' })),
+        !overview && btn('全库概览', () => navigate({ screen: 'graph', mode: 'overview' }), { className: 'rw-chip' }),
+        h('form', { ...formEvents(event => submit(event, () => { if (matches.length) searchNode(matches[0]) })) },
+          h('input', { value: find, onChange: event => setFind(event.target.value), 'aria-label': '搜索图中节点', placeholder: '图内找节点' }),
+          h('button', { className: 'rw-btn', type: 'submit', disabled: !matches.length }, '定位')),
         canSwitchRenderer && h('div', { className: 'rw-network-mode', role: 'group', 'aria-label': '全库概览图模式' },
           btn('2D', () => showRenderer('2d'), { 'aria-pressed': !table && renderer === '2d', className: 'rw-chip' }),
           btn('3D', () => showRenderer('3d'), { 'aria-pressed': !table && renderer === '3d', className: 'rw-chip', disabled: unavailable3D === 'webgl' })),
-        btn('一跳', () => setHops(1), { 'aria-pressed': hops === 1, className: 'rw-chip' }),
-        btn('两跳', () => setHops(2), { 'aria-pressed': hops === 2, className: 'rw-chip' }),
-        btn(table ? '画布视图' : '表格视图', () => setTable(!table), { className:'rw-chip' }),
-        h('form', { onSubmit: event => submit(event, () => { if (matches.length) searchNode(matches[0]) }) },
-          h('input', { value: find, onChange: event => setFind(event.target.value), 'aria-label': '搜索图中节点', placeholder: '图内找节点' }),
-          h('button', { className: 'rw-btn', type: 'submit', disabled: !matches.length }, '定位'))),
+        active && !edge && h('div', { className: 'rw-network-mode', role: 'group', 'aria-label': '邻域范围' },
+          btn('一跳', () => setHops(1), { 'aria-pressed': hops === 1, className: 'rw-chip' }),
+          btn('两跳', () => setHops(2), { 'aria-pressed': hops === 2, className: 'rw-chip' }))),
+      h('details', { className: 'rw-network-options' },
+        h('summary', null, '更多图谱选项'),
+        h('div', { className: 'rw-network-tools' },
+          h('form', { ...formEvents(event => submit(event, () => queryGraph(filter.trim()))) },
+            h('input', { value: filter, onChange: event => setFilter(event.target.value), 'aria-label': '搜索全库关系', placeholder:'搜索全库关系' }),
+            h('button', { className: 'rw-btn', type: 'submit' }, '筛选关系图')),
+          btn('证据路径图', () => navigate({ screen: 'paths', query: trace }), { disabled: !trace, title: trace || '先输入概念或选择节点' }),
+          ...['problem', 'method'].map(type => btn(graphTypes[type] + '社区', () => navigate({ screen: 'communities', type }), { key: type, className: 'rw-chip' })),
+          overview ? btn('证据详情图', () => queryGraph(trace), { className: 'rw-chip' }) :
+            h(React.Fragment, null,
+              btn('核心关系', () => mode(true), { 'aria-pressed': compact, className: 'rw-chip' }),
+              btn('完整证据图', () => mode(false), { 'aria-pressed': !compact, className: 'rw-chip' })),
+          btn(table ? '画布视图' : '表格视图', () => setTable(!table), { className:'rw-chip' })),
+        types.length > 0 && h('div', { className:'rw-network-tools rw-network-legend', role:'group', 'aria-label':'按节点类型筛选' },
+          types.map(type => btn(tag({ type }), () => setHidden(old => {
+            const next = new Set(old)
+            if (next.has(type)) next.delete(type)
+            else next.add(type)
+            return next
+          }), { key:type, 'aria-pressed':!hidden.has(type), className:'rw-chip' })))),
       canSwitchRenderer && unavailable3D && h('p', { className: 'rw-meta', role: 'status' }, unavailable3D === 'large'
         ? '当前可见节点或关系边超出 3D 显示上限，已切换到 2D。筛选节点后可再试。'
         : '当前环境无法使用 3D 图，已切换到 2D。'),
       locate && h('div', { className: 'rw-network-results', 'aria-label': '图内节点搜索结果' }, matches.length
         ? matches.map(node => btn(caption(node, fullModel.byId), () => searchNode(node), { key: node.id, className: 'rw-chip' }))
-        : h('p', { className: 'rw-meta' }, '当前图中没有匹配节点。可用「搜索全库关系」扩大查找。')),
-      h('div', { className:'rw-network-tools rw-network-legend', role:'group', 'aria-label':'按节点类型筛选' },
-        types.map(type => btn(tag({ type }), () => setHidden(old => {
-          const next = new Set(old)
-          if (next.has(type)) next.delete(type)
-          else next.add(type)
-          return next
-        }), { key:type, 'aria-pressed':!hidden.has(type), className:'rw-chip' }))),
+        : h('p', { className: 'rw-meta' }, '当前图中没有匹配节点。可在更多图谱选项中搜索全库关系。')),
       shown.nodes.length ?
         h('div', { className: 'rw-network-main' },
           table ? h(GraphTable, { nodes:shown.nodes, byId:fullModel.byId, chosen, pick }) :
@@ -921,7 +926,7 @@ export function createGraphViews(React) {
             h(Inspector, { selected:active, dataMap:fullModel.byId, layout, fullLayout:fullModel, pick, openNode:navigate, openEvidence,
               expansion, hops, traceEvidence:overview && active && !['community', 'domain'].includes(active.type) ? node => queryGraph(node.label) : null },
               h(Relations, { key:active?.id, layout, dataMap:fullModel.byId, selectedNode:active?.id, selectedEdge, chooseEdge })))
-        : h('p', { className:'rw-meta' }, hidden.size ? '打开图例中的节点类型即可恢复显示。' : '没有匹配的关系。'),
+        : h('p', { className:'rw-meta' }, hidden.size ? '在更多图谱选项中打开节点类型即可恢复显示。' : '没有匹配的关系。'),
       overview && hierarchyNext != null && btn(status?.pending ? '正在加载…' : '加载更多社区',
         () => load('hierarchy', 'graph_hierarchy', { limit:60, offset:hierarchyNext }), { disabled:status?.pending }),
       status?.error && h('p', { className:'rw-meta', role:'alert' }, pageError(status.error)),
