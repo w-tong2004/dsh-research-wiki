@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { basename, dirname } from 'node:path'
 import { createOperations } from './operations.mjs'
 import { createWorkerRuntime, defaultPython } from './core/runtime-worker.mjs'
+import { createZoteroLauncher } from './zotero-link.mjs'
 
 const uiActions = new Set([
   'status', 'read', 'progress', 'sections', 'page', 'search', 'hybrid_search', 'discover',
@@ -30,6 +31,7 @@ async function start({ dbPath, port, key, keyPath, fingerprint }) {
   const origin = 'http://127.0.0.1:' + port
   const runtime = createWorkerRuntime({ db: dbPath, python: process.env.DSH_RESEARCH_WIKI_PYTHON || defaultPython(), idleMs: 60_000 })
   const run = createOperations({ runtime })
+  const openZotero = createZoteroLauncher(runtime)
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -49,7 +51,8 @@ async function start({ dbPath, port, key, keyPath, fingerprint }) {
       res.writeHead(204, { 'X-Wiki-Proof': createHmac('sha256', key).update(fingerprint + challenge[1]).digest('hex') })
       return res.end()
     }
-    if (req.method !== 'POST' || req.url !== '/api/read') return fail(404, 'Unknown browser request.')
+    const zoteroAction = req.url === '/api/open-zotero'
+    if (req.method !== 'POST' || (!zoteroAction && req.url !== '/api/read')) return fail(404, 'Unknown browser request.')
     if (req.headers.origin !== origin ||
         (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') ||
         req.headers['x-wiki-view'] !== '1' || !authenticated(req.headers.authorization, key)) {
@@ -69,8 +72,9 @@ async function start({ dbPath, port, key, keyPath, fingerprint }) {
         chunks.push(chunk)
       }
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      if (!uiActions.has(input?.action)) return fail(400, 'Unknown browser action.')
-      const value = await run('wiki_query', input, AbortSignal.any([abort.signal, AbortSignal.timeout(90_000)]))
+      if (!zoteroAction && !uiActions.has(input?.action)) return fail(400, 'Unknown browser action.')
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(zoteroAction ? 18_000 : 90_000)])
+      const value = zoteroAction ? await openZotero(input, signal) : await run('wiki_query', input, signal)
       json(res, 200, { ok: true, value })
     } catch (error) {
       if (!res.destroyed && !res.headersSent) fail(400, String(error.message || error))

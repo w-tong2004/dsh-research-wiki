@@ -29,18 +29,26 @@ export function createReader() {
   const loopback = location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
   const key = loopback && new URLSearchParams(location.hash.slice(1)).get('key')
   if (key || window.parent === window) {
-    return { async read(action, input, signal) {
+    async function local(path, input, signal) {
       if (!key) throw new Error('请在 Codex 对话中重新打开研究经验库，使用新生成的本机链接。')
-      const args = action === 'page' ? { ...input, include_entries: true } : input
-      const response = await fetch('/api/read', {
+      const response = await fetch(path, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
         headers: { 'Content-Type': 'application/json', 'X-Wiki-View': '1', Authorization: 'Bearer ' + key },
-        body: JSON.stringify({ action, args }),
+        body: JSON.stringify(input),
       })
       const result = await response.json()
       if (!response.ok || !result.ok) throw new Error(result.error?.message || result.error || '暂时无法读取本机经验库。')
       return requireValue(result.value)
-    } }
+    }
+    return {
+      read(action, input, signal) {
+        const args = action === 'page' ? { ...input, include_entries: true } : input
+        return local('/api/read', { action, args }, signal)
+      },
+      collaboration: {
+        openZotero(sourceId) { return local('/api/open-zotero', { source_id: sourceId }, AbortSignal.timeout(18_000)) },
+      },
+    }
   }
 
   document.documentElement.dataset.embedded = 'true'

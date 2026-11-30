@@ -1,9 +1,10 @@
-import { cp, mkdir, readFile, readdir, writeFile, stat } from 'node:fs/promises'
+import { cp, mkdir, readFile, writeFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import project from '../package.json' with { type: 'json' }
 import { buildBrowserHtml } from './browser/build.mjs'
+import { bundleNotices } from '../scripts/bundle-notices.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const core = dirname(here)
@@ -16,7 +17,8 @@ async function buildServer(host) {
   return build({
     absWorkingDir: core,
     entryPoints: [join(here,'server.mjs')], bundle: true, write: false, platform: 'node',
-    target: 'node22', format: 'esm', external: ['./operations.mjs','./core/runtime-worker.mjs','./browser-tool.mjs'],
+    target: 'node22', format: 'esm', metafile: true,
+    external: ['./operations.mjs','./core/runtime-worker.mjs','./browser-tool.mjs','./zotero-link.mjs'],
     define: { __WIKI_HOST__: JSON.stringify(host), __WIKI_VERSION__: JSON.stringify(project.version) }, legalComments: 'inline',
   })
 }
@@ -28,7 +30,8 @@ for (const host of hosts) {
 }
 await mkdir(dirname(output), {recursive:true})
 await mkdir(output)
-const browserHtml = await buildBrowserHtml()
+const browserInputs = new Set()
+const browserHtml = await buildBrowserHtml({ inputs: browserInputs })
 for (const host of hosts) {
   const root = join(output,host)
   const plugin = host === 'codex' ? join(root,'plugins','research-wiki') : join(root,'research-wiki')
@@ -48,6 +51,7 @@ for (const host of hosts) {
     }
   }
   await cp(join(here,'browser-tool.mjs'),join(plugin,'browser-tool.mjs'))
+  await cp(join(core,'zotero-link.mjs'),join(plugin,'zotero-link.mjs'))
   await writeFile(join(plugin,'browser.html'),browserHtml)
   await mkdir(join(plugin,'core','store'),{recursive:true})
   for (const filename of ['worker.py','runtime-worker.mjs','graph.html']) await cp(join(core,filename),join(plugin,'core',filename))
@@ -60,15 +64,7 @@ for (const host of hosts) {
   if (host === 'codex') instructions += '\n用户想打开面板、浏览资料或直接看原文列表时，调用无参数的 `wiki_browse`。如果宿主只返回链接且提供 `open_in_codex`，用该链接打开当前对话的浏览器面板；其他情况下可让用户点击本机链接。\n'
   else instructions += '\n用户想浏览资料列表、搜索原文或查看关系图时，调用无参数的 `wiki_browse`。也可以从 Antigravity 桌面版左侧 Plugins 中的「研究经验库」直接打开全页。\n'
   await writeFile(join(plugin,'skills','research-wiki','SKILL.md'),instructions)
-  const licenses = []
-  const dependencies = ['@modelcontextprotocol/server','@modelcontextprotocol/core','zod','react','react-dom','scheduler']
-  for (const name of dependencies) {
-    const pkg = join(here,'node_modules',name)
-    const {version} = JSON.parse(await readFile(join(pkg,'package.json'),'utf8'))
-    const files = (await readdir(pkg)).filter(n=>/^(license|notice)(\.|$)/i.test(n))
-    if (!files.length) throw Error('Missing license for '+name)
-    for(const file of files) licenses.push(name+' '+version+' — '+file+'\n\n'+await readFile(join(pkg,file),'utf8'))
-  }
-  await writeFile(join(plugin,'THIRD-PARTY-NOTICES.txt'),licenses.join('\n\n'))
+  const inputs = new Set([...browserInputs, ...Object.keys(sdk.metafile.inputs)])
+  await writeFile(join(plugin,'THIRD-PARTY-NOTICES.txt'),await bundleNotices(inputs, core))
   console.log(host+' package: '+plugin)
 }

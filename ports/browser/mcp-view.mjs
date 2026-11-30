@@ -145,6 +145,17 @@ export function createMcpView(appVersion, updateContext) {
       },
       sendMessage: text => share('ui/message', 'message', text),
       addContext: text => share('ui/update-model-context', 'context', text),
+      async openZotero(sourceId) {
+        await connect()
+        const result = await rpc('tools/call', {
+          name: 'wiki_open_zotero', arguments: { source_id: sourceId },
+        }, { timeout: 18_000 })
+        const text = result.content?.find(item => item.type === 'text')?.text
+        if (result.isError) throw new Error(text || '未能打开 Zotero。')
+        if ((result.structuredContent ?? (text ? JSON.parse(text) : null))?.dispatched !== true) {
+          throw new Error('未能打开 Zotero。')
+        }
+      },
     },
   }
 }

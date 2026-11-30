@@ -2,11 +2,11 @@
 
 在 Codex 左侧固定「研究经验库」，可以直接浏览已有资料、搜索标题和原文、查看证据与关系图。需要添加、修改或删除资料时，在 Codex 对话里说明要操作的来源。
 
-## 安装 0.9.0
+## 安装 0.10.0
 
 准备支持本地插件的 Codex CLI、支持 MCP Apps 的 Codex 桌面版、Node.js 22+ 和 Python 3.10+。如果已有符合要求的 DSH 配套 Python，插件会优先复用。
 
-1. 下载并解压整个 ZIP。选一个之后仍可访问的目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。[下载 Codex 0.9.0](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.9.0/research-wiki-codex-0.9.0.zip)
+1. 下载并解压整个 ZIP。选一个之后仍可访问的目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。[下载 Codex 0.10.0](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.10.0/research-wiki-codex-0.10.0.zip)
 2. 在含有 `.agents` 的外层目录打开 PowerShell，运行下面两行。
 3. 重新打开 Codex 桌面版，从左侧固定入口。
 
@@ -27,7 +27,7 @@ codex plugin add research-wiki@research-wiki-local
 
 ## 从关系图回到原文
 
-在 **研究经验库 → 关系图** 展开社区或双击节点，可加载更多邻居。论文、问题和方法详情可打开 1–2 跳局部图。点连线查看该关系的证据，再从摘录跳到原文。在窄窗也可以从图的关系列表选择连线。
+在 **研究经验库 → 关系图 → 全库概览** 切换 2D 或 3D。选一跳或两跳，再展开社区或双击节点，可加载对应邻居。点击关系边看摘录，再点「查看这段原文」跳转到原文高亮处。窄窗可用关系列表选边。
 
 ## 在任务页查看和续跑
 
@@ -39,7 +39,7 @@ codex plugin add research-wiki@research-wiki-local
 
 ## 共用已有资料库
 
-同一 Windows 账户下，Codex、DeepSeek Harness（DSH）与 Antigravity 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。如果 DSH 设了自定义路径，让 Codex 的 MCP 服务使用同一个绝对文件路径。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.9.0/docs/shared-library.md)
+同一 Windows 账户下，Codex、DeepSeek Harness（DSH）与 Antigravity 默认共用 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。如果 DSH 设了自定义路径，让 Codex 的 MCP 服务使用同一个绝对文件路径。给对话发出的资料摘录会进入当前模型的上下文。[共用数据库与路径配置](https://github.com/w-tong2004/dsh-research-wiki/blob/v0.10.0/docs/shared-library.md)
 
 ## 常见问题
 

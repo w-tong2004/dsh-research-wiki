@@ -4,7 +4,7 @@
 
 需要 DeepSeek Harness Desktop `>=0.2.2-rc.5 <0.2.3`、Node.js 24.9+ 和 Python 3.10+。DSH 优先使用随应用安装的 Python，也可通过插件的 `python` 设置或 `DSH_RESEARCH_WIKI_PYTHON` 指定解释器。
 
-1. 下载 [DSH 0.9.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.9.0/dsh-research-wiki-0.9.0.tgz)。
+1. 下载 [DSH 0.10.0 安装包](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.10.0/dsh-research-wiki-0.10.0.tgz)。
 2. 在桌面版点 **插件 → 添加插件**，选中下载的 `.tgz` 并启用。点左侧的 **研究经验库**。
 3. 在可写对话里说“把当前工作区的 `notes.md` 导入研究经验库，只登记，先别提炼”。到 **研究经验库 → 资料** 打开这份笔记，或从顶部搜一句原文。
 

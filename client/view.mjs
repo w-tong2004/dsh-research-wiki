@@ -14,6 +14,12 @@ const inspectorScreens = new Set(['page', 'progress', 'difference', 'sections'])
 const localGraphTypes = new Set(['source', 'problem', 'method', 'gap', 'claim'])
 const allStyles = [wikiStyles, graphStyles, readerStyles].join('\n')
 
+function zoteroItemLink(sourceId) {
+  if (typeof sourceId !== 'string' || sourceId.length !== 20) return null
+  const key = /^zotero-user-([A-Z0-9]{8})$/.exec(sourceId)?.[1]
+  return key ? 'zotero://select/library/items/' + key : null
+}
+
 function payload(route, browseOnly) {
   const { screen, name, offset = 0, type, query } = route
   switch (screen) {
@@ -32,7 +38,7 @@ function payload(route, browseOnly) {
       ...(route.state && { state: route.state }), ...(route.sort && route.sort !== 'recent' && { sort: route.sort }) }]
     case 'page': return ['page', { page_type: type, name, limit: SIZE, offset }]
     case 'progress': return ['progress', { source_id: name, limit: SIZE, offset }]
-    case 'search': return ['search', { query, limit: 24, include_raw: true, ...(browseOnly && { include_titles: true }) }]
+    case 'search': return ['search', { query, limit: 24, include_raw: true, include_titles: true }]
     case 'discover': return query ? ['discover', { query, limit: 12 }] : null
     case 'passage': return null
     case 'compare': return ['compare', { problem: name, limit: 40 }]
@@ -58,13 +64,24 @@ export function createWikiView(React, request, control, { browseOnly = false, st
   const { Graph, LocalGraph, Paths } = createGraphViews(React)
   const listeners = new Set()
   function inform(update) { listeners.forEach(listener => listener(update)) }
-  const available = () => collaboration?.getCapabilities() || {}
+  const available = () => collaboration?.getCapabilities?.() || {}
 
   function DetailLocalGraph({ anchor, navigate, open, refresh }) {
     const [expanded, setExpanded] = useState(false)
     return h('details', { className: 'rw-graph-local', onToggle: event => setExpanded(event.currentTarget.open) },
       h('summary', null, '局部关系图'),
       expanded && h(LocalGraph, { key: refresh, anchor, request: read, navigate, open }))
+  }
+
+  async function copyText(text, toast = '已复制') {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
+      await navigator.clipboard.writeText(text)
+      inform({ toast })
+    } catch {
+      inform({ copy: text })
+    }
+    return true
   }
 
   async function share(text, kind) {
@@ -80,14 +97,34 @@ export function createWikiView(React, request, control, { browseOnly = false, st
       inform({ toast: '已附加到对话上下文' })
       return true
     }
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable')
-      await navigator.clipboard.writeText(text)
-      inform({ toast: '已复制' })
-    } catch {
-      inform({ copy: text })
+    return copyText(text)
+  }
+
+  function ZoteroActions({ sourceId, withCopy = false }) {
+    const [pending, setPending] = useState(false)
+    const [failed, setFailed] = useState(false)
+    const link = zoteroItemLink(sourceId)
+    if (!link) return null
+    async function openZotero() {
+      setPending(true)
+      setFailed(false)
+      try { await collaboration.openZotero(sourceId) }
+      catch {
+        setFailed(true)
+        inform({ toast: '无法打开 Zotero，可复制链接后使用。' })
+      } finally { setPending(false) }
     }
-    return true
+    const canOpen = typeof collaboration?.openZotero === 'function'
+    return h(React.Fragment, null,
+      canOpen ? button(pending ? '正在打开 Zotero…' : '在 Zotero 中打开', openZotero, 'rw-link rw-zotero-action', { disabled:pending }) :
+        h('a', { className:'rw-link rw-zotero-action', href:link, rel:'noreferrer', target:'_blank' }, '在 Zotero 中打开'),
+      (withCopy || failed || !canOpen) && button('复制 Zotero 链接', () => copyText(link, '已复制 Zotero 链接'), 'rw-link rw-zotero-action'))
+  }
+
+  function linkedSearchRow(source, row) {
+    if (source.kind !== 'paper' || !zoteroItemLink(source.source_id)) return row
+    return h('div', { className:'rw-zotero-row', key:row.key }, row,
+      box('rw-evidence-actions', h(ZoteroActions, { sourceId:source.source_id })))
   }
 
   const { Reader, Difference, Compare } = createReaderViews(React, { request: read, share, button, badge })
@@ -95,7 +132,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
   function ShareAction({ text, kind = 'context' }) {
     const [capabilities, setCapabilities] = useState(available)
     const [busy, setBusy] = useState(false)
-    useEffect(() => collaboration?.subscribe(() => setCapabilities(available())), [])
+    useEffect(() => collaboration?.subscribe?.(() => setCapabilities(available())), [])
     const title = kind === 'message' ? (capabilities.message ? '发送到对话执行' : '复制指令') :
       (capabilities.context ? '附加到对话上下文' : '复制证据')
     async function act() {
@@ -174,7 +211,9 @@ export function createWikiView(React, request, control, { browseOnly = false, st
             return h('article', { className: 'rw-evidence', key: paper.source_id },
               h('h4', null, paper.title), h('small', null, [...matches, location].join(' · ')),
               bodyMatch && h('blockquote', null, paper.passage),
-              button(bodyMatch ? '查看命中原文' : '阅读论文原文', () => openPaper(paper), 'rw-link'))
+              box('rw-evidence-actions',
+                button(bodyMatch ? '查看命中原文' : '阅读论文原文', () => openPaper(paper), 'rw-link'),
+                h(ZoteroActions, { sourceId:paper.source_id })))
           })) : empty('当前未找到匹配论文', partial ? '可以继续索引，或换一种描述。' : '可以试试另一种描述，或输入论文里的方法名称。')))
   }
 
@@ -399,6 +438,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
         location.length > 0 && h('small', null, location.join(' · ')),
         box('rw-evidence-actions',
           e.source_id && e.evidence_start != null && button('查看引文原文', () => openAnchor(e), 'rw-link'),
+          route.screen === 'search' && e.kind === 'paper' && h(ZoteroActions, { sourceId:e.source_id }),
           e.evidence && h(ShareAction, { text: [
             e.title || (inSource ? data?.title : '') || e.source_id,
             location.join(' · '),
@@ -498,7 +538,8 @@ export function createWikiView(React, request, control, { browseOnly = false, st
           !data.items.length && empty('尚未建立概念社区','在可写会话中让研究经验库为研究问题或方法建立概念社区。'), pages())
         case 'paths': return h(Paths,{key, data,open:openAnchor,navigate,route})
         case 'hybrid': return h(React.Fragment,null,h('p',{className:'rw-meta'},data.channels.join(' · ')),data.detail && h('p',null,data.detail),
-          ...data.hits.map((r,i)=>listRow(i,TYPES[r.kind],r.title,r.passage?.slice(0,320),'',()=>r.evidence_start!=null?openAnchor(r):source(r))),!data.hits.length && empty('没有找到匹配证据'))
+          ...data.hits.map((r,i)=>linkedSearchRow(r,listRow(i,TYPES[r.kind],r.title,r.passage?.slice(0,320),'',
+            () => r.evidence_start!=null?openAnchor(r):source(r)))),!data.hits.length && empty('没有找到匹配证据'))
         case 'sources': return h(React.Fragment, null,
           box('rw-counts', h('span', null, '已发布 ', h('b', null, nf.format(data.counts.ready))),
             h('span', null, '待提炼 ', h('b', null, nf.format(data.counts.pending)))),
@@ -519,7 +560,8 @@ export function createWikiView(React, request, control, { browseOnly = false, st
           route.type === 'source' && box('rw-evidence-actions',
             (!data.pending_update || pageDigest) && button(data.pending_update ? '阅读已发布原文' : '阅读来源原文', () => navigate({screen:'passage', name:route.name, digest:pageDigest, label:data.title || route.name})),
             data.pending_update && button('阅读最新原文', () => navigate({screen:'passage', name:route.name, label:data.title || route.name}), 'rw-link'),
-            button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:pageDigest, label:data.title || route.label }), 'rw-link')),
+            button('打开来源目录', () => navigate({ screen:'sections', name:route.name, digest:pageDigest, label:data.title || route.label }), 'rw-link'),
+            h(ZoteroActions, { key:route.name, sourceId:route.name, withCopy:true })),
           data.summary && h(React.Fragment, null, section('摘要'), h('p', { className: 'rw-reason' }, data.summary)),
           localGraphTypes.has(route.type) && detailGraph(route.type, route.name, data.title),
           section('证据', data.entry_count),
@@ -536,14 +578,15 @@ export function createWikiView(React, request, control, { browseOnly = false, st
               button('追踪多跳证据',()=>navigate({screen:'paths',query:route.query}),'rw-chip')),
             !found && empty('没有搜到匹配的资料', '可以尝试较短的原文短语，或使用问题和方法的名称。'),
             titles.length > 0 && h(React.Fragment, null, section('资料标题', titles.length),
-              box('rw-list', ...titles.map(r => listRow(r.source_id, TYPES[r.kind], r.title, '', r.status, () =>
-                navigate({ screen: 'passage', name: r.source_id, label: r.title, digest: r.digest }))))),
+              box('rw-list', ...titles.map(r => linkedSearchRow(r, listRow(r.source_id, TYPES[r.kind], r.title, '', r.status,
+                () => navigate({ screen: 'passage', name: r.source_id, label: r.title, digest: r.digest })))))),
             data.summaries.length > 0 && h(React.Fragment, null, section('来源摘要', data.summaries.length),
-              box('rw-list', ...data.summaries.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.summary, r.pending_update ? 'pending_update' : '', () => source(r), sourceRoute(r))))),
+              box('rw-list', ...data.summaries.map(r => linkedSearchRow(r, listRow(r.source_id, TYPES[r.kind], r.title,
+                r.summary, r.pending_update ? 'pending_update' : '', () => source(r), sourceRoute(r)))))),
             data.entries.length > 0 && h(React.Fragment, null, section('证据', data.entries.length), ...data.entries.map(evidenceCard)),
             data.raw_hits?.length > 0 && h(React.Fragment, null, section('原文命中', data.raw_hits.length),
-              box('rw-list', ...data.raw_hits.map(r => listRow(r.source_id, TYPES[r.kind], r.title, r.passage, r.status, () =>
-                browseOnly ? openAnchor({ ...r, start: r.match_offset, quote: route.query }) : source(r)))))) }
+              box('rw-list', ...data.raw_hits.map(r => linkedSearchRow(r, listRow(r.source_id, TYPES[r.kind], r.title, r.passage, r.status,
+                () => browseOnly ? openAnchor({ ...r, start: r.match_offset, quote: route.query }) : source(r))))))) }
         case 'differences': return h(React.Fragment, null,
           button('打开论文分歧扫描任务', () => navigate({ screen: 'jobs' }), 'rw-link'),
           data.disagreements.length ? box('rw-list', ...diffRows(data.disagreements))
@@ -579,7 +622,8 @@ export function createWikiView(React, request, control, { browseOnly = false, st
     })
     let main
     if (route.screen === 'passage') {
-      main = h(Reader, { key, route, navigate, related: detailGraph('source', route.name, route.label) })
+      main = h(Reader, { key, route, navigate, related: detailGraph('source', route.name, route.label),
+        zotero: h(ZoteroActions, { sourceId:route.name, withCopy:true }) })
     } else if (route.screen === 'jobs' && !browseOnly) {
       main = h(BatchPanel, { openDifferences:() => navigate({ screen:'differences', offset:0 }) })
     } else if (route.screen === 'discover') {

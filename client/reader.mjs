@@ -65,7 +65,7 @@ function readerSelection(viewport, windows, total, revision, selection = viewpor
 export function createReaderViews(React, { request, share, button, badge }) {
   const { createElement: h, useEffect, useLayoutEffect, useMemo, useRef, useState } = React
 
-  function Reader({ route, navigate, related }) {
+  function Reader({ route, navigate, related, zotero }) {
     const { name, digest: routeDigest, label } = route
     const origin = Math.max(0, route.hitStart ?? route.offset ?? 0)
     const first = readerIndex(origin)
@@ -290,6 +290,7 @@ export function createReaderViews(React, { request, share, button, badge }) {
         button('关联证据', () => setSide(value => value === 'evidence' ? '' : 'evidence'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'evidence' }),
         button('提炼进度', () => navigate({ screen: 'progress', name, label: doc.title }), 'rw-chip'),
         doc.snapshot === 'published' && button('阅读最新原文', () => navigate({ screen: 'passage', name, label: doc.title }), 'rw-chip'),
+        zotero,
         share && excerpt && button('附加或复制选中原文', () => addExcerpt(), 'rw-btn', { onMouseDown: e => e.preventDefault() }),
         feedback && h('span', { className: 'rw-meta', role: 'status' }, feedback)),
       doc.snapshot === 'published' && h('p', { className: 'rw-index-note' }, '正在阅读已发布的旧版原文。'),

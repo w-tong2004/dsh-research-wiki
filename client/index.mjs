@@ -26,7 +26,12 @@ export function createResearchWikiClient(React, createWikiView) {
       if (!response.ok) throw new Error(response.error?.message || '任务操作失败。')
       return response.value
     }
-    const WikiView = createWikiView(React, request, control)
+    async function openZotero(sourceId) {
+      const response = await ctx.connection.rpc.call('/api', 'research-wiki/open-zotero', { source_id: sourceId })
+      if (!response.ok) throw new Error(response.error?.message || '未能打开 Zotero。')
+      return response.value
+    }
+    const WikiView = createWikiView(React, request, control, { collaboration: { openZotero } })
     ctx.slots.inject('main', () =>
       ctx.slots.register({ name: 'main', key: panelId }, WikiView))
     ctx.slots.inject('sidebar.panellist', () =>

@@ -39,6 +39,7 @@ test('standalone view survives its caller, shares the selected library and serve
   for (const file of ['local-browser.mjs', 'browser-daemon.mjs', 'operations.mjs']) {
     await cp(join(ports, file), join(plugin, file))
   }
+  await cp(join(dirname(ports), 'zotero-link.mjs'), join(plugin, 'zotero-link.mjs'))
   for (const file of ['runtime-worker.mjs', 'worker.py', 'store']) {
     await cp(join(dirname(ports), file), join(plugin, 'core', file), { recursive: true })
   }
@@ -82,6 +83,12 @@ test('standalone view survives its caller, shares the selected library and serve
     { action: 'ccfa_project', args: { project_id: 'bad', title: 'Blocked' } },
     { action: 'graph', args: { output_path: join(root, 'bad.html') } },
   ]) assert.equal((await post(input)).status, 400)
+  const launch = (input, headers = header) => fetch(first.origin + '/api/open-zotero', {
+    method: 'POST', headers, body: JSON.stringify(input),
+  })
+  assert.equal((await launch({ source_id:'zotero-user-ABCD2345' }, { ...header, Origin:'https://other.example' })).status, 403)
+  assert.equal((await launch({ source_id:'zotero-user-ABCD2345' })).status, 400)
+  assert.equal((await launch({ url:'https://other.example' })).status, 400)
   // A new source in the same DB becomes visible to the running view without a restart.
   await runtime.run('import_if_absent', { source_id: 'another', content: 'Different note' })
   assert.equal((await (await post({ action: 'status' })).json()).value.counts.pending, 2)

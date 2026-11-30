@@ -1,3 +1,5 @@
+import { createGraph3D, graph3DStyles } from './graph-3d.mjs'
+
 // Project each evidence entry independently. Two labels used in different
 // entries from the same paper do not imply a relationship with each other.
 export function compactGraph(data) {
@@ -218,6 +220,7 @@ export function layoutGraph(nodes, edges, previous) {
 export const graphStyles = `
 .rw-network {display:grid;gap:14px}
 .rw-network-tools {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rw-network-mode {display:inline-flex;gap:4px}
 .rw-network-tools form {display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .rw-network-tools input {min-width:0;width:min(100%, 14rem);padding:6px 9px;border:1px solid var(--rw-line);background:var(--rw-paper);border-radius:6px}
 .rw-network-tools .rw-chip[aria-pressed=true] {background:var(--rw-accent);color:var(--rw-paper);border-color:var(--rw-accent)}
@@ -281,6 +284,7 @@ export const graphStyles = `
   .rw-network-minimap {display:none}
   .rw-network-nav .rw-network-tag {display:none}
 }
+${graph3DStyles}
 `
 
 function graphFit(layout, width, height) {
@@ -291,6 +295,7 @@ function graphFit(layout, width, height) {
 
 export function createGraphViews(React) {
   const { createElement: h, useState, useEffect, useMemo, useRef } = React
+  const Graph3D = createGraph3D(React)
   const btn = (label, onClick, attrs = {}) => h('button', { className: 'rw-btn', type: 'button', onClick, ...attrs }, label)
   const tag = node => {
     const [light, dark] = graphColors[node.type] ?? graphColors.entry
@@ -808,9 +813,22 @@ export function createGraphViews(React) {
     const [selectedEdge, chooseEdge] = useState(null)
     const [hidden, setHidden] = useState(new Set())
     const [table, setTable] = useState(false)
+    const [renderer, setRenderer] = useState('2d')
+    const [unavailable3D, setUnavailable3D] = useState(null)
     const { pages, status, load } = useGraphAppend(request)
     const overview = data.overview === true
     const hierarchy = data.hierarchical === true
+    const canSwitchRenderer = overview && hierarchy
+    const Canvas = canSwitchRenderer && renderer === '3d' ? Graph3D : GraphCanvas
+    const showRenderer = value => {
+      if (value === '3d') setUnavailable3D(null)
+      setRenderer(value)
+      setTable(false)
+    }
+    const fallbackRenderer = (reason = 'webgl') => {
+      setUnavailable3D(reason)
+      setRenderer('2d')
+    }
     const full = useMemo(() => [...pages.values()].reduce(graphSelection, data), [data, pages])
     const fullModel = useMemo(() => ({
       neighbors: graphNeighbors(full.nodes, full.edges),
@@ -870,12 +888,18 @@ export function createGraphViews(React) {
           h(React.Fragment, null,
             btn('核心关系', () => mode(true), { 'aria-pressed': compact, className: 'rw-chip' }),
             btn('完整证据图', () => mode(false), { 'aria-pressed': !compact, className: 'rw-chip' })),
+        canSwitchRenderer && h('div', { className: 'rw-network-mode', role: 'group', 'aria-label': '全库概览图模式' },
+          btn('2D', () => showRenderer('2d'), { 'aria-pressed': !table && renderer === '2d', className: 'rw-chip' }),
+          btn('3D', () => showRenderer('3d'), { 'aria-pressed': !table && renderer === '3d', className: 'rw-chip', disabled: unavailable3D === 'webgl' })),
         btn('一跳', () => setHops(1), { 'aria-pressed': hops === 1, className: 'rw-chip' }),
         btn('两跳', () => setHops(2), { 'aria-pressed': hops === 2, className: 'rw-chip' }),
         btn(table ? '画布视图' : '表格视图', () => setTable(!table), { className:'rw-chip' }),
         h('form', { onSubmit: event => submit(event, () => { if (matches.length) searchNode(matches[0]) }) },
           h('input', { value: find, onChange: event => setFind(event.target.value), 'aria-label': '搜索图中节点', placeholder: '图内找节点' }),
           h('button', { className: 'rw-btn', type: 'submit', disabled: !matches.length }, '定位'))),
+      canSwitchRenderer && unavailable3D && h('p', { className: 'rw-meta', role: 'status' }, unavailable3D === 'large'
+        ? '当前可见节点或关系边超出 3D 显示上限，已切换到 2D。筛选节点后可再试。'
+        : '当前环境无法使用 3D 图，已切换到 2D。'),
       locate && h('div', { className: 'rw-network-results', 'aria-label': '图内节点搜索结果' }, matches.length
         ? matches.map(node => btn(caption(node, fullModel.byId), () => searchNode(node), { key: node.id, className: 'rw-chip' }))
         : h('p', { className: 'rw-meta' }, '当前图中没有匹配节点。可用「搜索全库关系」扩大查找。')),
@@ -889,8 +913,9 @@ export function createGraphViews(React) {
       shown.nodes.length ?
         h('div', { className: 'rw-network-main' },
           table ? h(GraphTable, { nodes:shown.nodes, byId:fullModel.byId, chosen, pick }) :
-            h(GraphCanvas, { layout, chosen, choose:chooseNode, selectedEdge, chooseEdge, expand:hierarchy ? expand : null,
-              focus, clear:() => chooseNode(null), hops }),
+            h(Canvas, { layout, chosen, choose:chooseNode, selectedEdge, chooseEdge, expand:hierarchy ? expand : null,
+              focus, clear:() => chooseNode(null), hops, colors:graphColors, onUnavailable:fallbackRenderer,
+              describeEdge: relation => relationLabel(relation, fullModel.byId) }),
           edge ? h(EdgeInspector, { key:selectedEdge, edge, dataMap:fullModel.byId, request, openEvidence, openDifference:navigate,
             clear:() => chooseEdge(null) }) :
             h(Inspector, { selected:active, dataMap:fullModel.byId, layout, fullLayout:fullModel, pick, openNode:navigate, openEvidence,

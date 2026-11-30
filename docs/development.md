@@ -14,19 +14,20 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 
 以下命令从仓库根目录运行，示例使用 PowerShell。
 
-三个客户端共用发布版本号。要重建 0.9.0 的安装包，先检出 `v0.9.0` 标签，再按客户端选择下方命令。
+三个客户端共用发布版本号。要重建 0.10.0 的安装包，先检出 `v0.10.0` 标签，再按客户端选择下方命令。
 
 ## 构建 DSH 安装包
 
 使用 Node.js 24.9 或更高版本。
 
 ```powershell
+npm ci
 New-Item -ItemType Directory -Force dist | Out-Null
 npm pack --pack-destination dist
-tar -tf dist/dsh-research-wiki-0.9.0.tgz
+tar -tf dist/dsh-research-wiki-0.10.0.tgz
 ```
 
-`npm pack` 会先运行 `npm run build:client` 生成 `client/index.js`。只开发界面时，可以单独运行这个构建命令。生成的 TGZ 可按 [DSH 使用指南](deepseek-harness.md) 安装。
+`npm pack` 会先运行 `npm run build:client`，生成带 3D 渲染器的 `client/index.js` 和第三方许可清单。只开发界面时，可以单独运行这个构建命令。生成的 TGZ 可按 [DSH 使用指南](deepseek-harness.md) 安装。
 
 ## 构建 Codex 与 Antigravity 安装目录
 
@@ -38,6 +39,7 @@ tar -tf dist/dsh-research-wiki-0.9.0.tgz
 | Antigravity | `dist/local-ports/antigravity/` |
 
 ```powershell
+npm ci
 npm ci --prefix ports
 node ports/build.mjs
 ```
@@ -55,7 +57,7 @@ node --test "tests/*.test.mjs"
 npm test --prefix ports
 ```
 
-运行 `ports` 测试前先执行 `npm ci --prefix ports`。浏览器测试会自动寻找常见位置的 Chrome、Edge 或 Chromium，也可以用 `WIKI_TEST_CHROMIUM` 指定浏览器可执行文件。找不到浏览器时会跳过资料页交互测试。
+运行 `ports` 测试前安装根目录和 `ports` 的构建依赖。浏览器测试会自动寻找常见位置的 Chrome、Edge 或 Chromium，也可以用 `WIKI_TEST_CHROMIUM` 指定浏览器可执行文件。找不到浏览器时会跳过资料页交互测试。
 
 ### 可选的中英混合检索测试
 

@@ -58,22 +58,28 @@ test('the native browser reads the local library and exposes paper discovery', a
     const db = join(folder, 'library.sqlite3')
     const tool = mount(folder, db, { extract: 0, audit: 0, compare: 0 })
     await tool('import', { source_id: 'A', title: 'Paper A', content: 'Recovery increased.', kind: 'paper' })
-    let handle
+    const handlers = new Map()
     apply({
       tools: { register() {} },
       inject(services, install) {
         if (services.length !== 1 || services[0] !== 'connection') return
         install({ connection: { fetch: { register(route) {
-          assert.equal(route.path, '/api/research-wiki/read')
           assert.deepEqual(route.methods, ['POST'])
-          handle = route.fetch
+          handlers.set(route.path, route.fetch)
         } } } })
       },
     }, { libraryPath: db, legacyTools: true })
-    const request = async (action, args) => {
-      const body = JSON.stringify({ type: 'client-request', method: 'research-wiki/read', rpcId: 'test', payload: { action, args } })
-      const response = await handle(new Request('http://localhost/api/research-wiki/read', { method: 'POST', body }))
+    assert.deepEqual([...handlers.keys()].sort(), ['/api/research-wiki/open-zotero', '/api/research-wiki/read'])
+    const invoke = async (name, payload) => {
+      const method = 'research-wiki/' + name
+      const path = '/api/' + method
+      const body = JSON.stringify({ type: 'client-request', method, rpcId: 'test', payload })
+      const response = await handlers.get(path)(new Request('http://localhost' + path, { method: 'POST', body }))
       return (await response.json()).result
+    }
+    const request = (action, args) => invoke('read', { action, args })
+    for (const input of [{ source_id: 'A' }, { source_id: 'zotero-user-ABCD2345', uri: 'anything' }]) {
+      assert.equal((await invoke('open-zotero', input)).ok, false)
     }
     const result = await request('page', { page_type: 'source', name: 'A' })
     assert.equal(result.ok, true)

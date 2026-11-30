@@ -49,7 +49,10 @@ export const wikiStyles = `
 .rw-counts b {color: var(--rw-ink); font-variant-numeric: tabular-nums}
 .rw-list {border-block: 1px solid var(--rw-line)}
 .rw-row {width: 100%; display: grid; grid-template-columns: 42px minmax(0,1fr) auto 10px; align-items: center; text-align: left; gap: 11px; padding: 12px 6px; background: transparent; border: none}
-.rw-row + .rw-row {border-top: 1px solid var(--rw-line)}
+:is(.rw-row,.rw-zotero-row) + :is(.rw-row,.rw-zotero-row) {border-top: 1px solid var(--rw-line)}
+.rw-zotero-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.rw-zotero-row > .rw-evidence-actions {padding-inline:6px}
+.rw-zotero-action {white-space:nowrap}
 .rw-row-title {display: block; font-weight: 590; line-height: 1.5}
 .rw-row-title small {font-weight: 400; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line}
 .rw-row .rw-arrow {grid-column: 4; color: var(--rw-muted); font-size: 19px}
@@ -83,6 +86,8 @@ export const wikiStyles = `
 .rw-view progress {width: min(100%,440px); display: block; accent-color: var(--rw-accent); margin: 12px 0 20px}
 @container (max-width: 540px) {
   .rw-row {grid-template-columns: 28px minmax(0,1fr) auto 7px; gap:7px; padding-inline:0}
+  .rw-zotero-row {grid-template-columns:minmax(0,1fr);gap:0}
+  .rw-zotero-row > .rw-evidence-actions {padding-block-end:8px}
 }
 /* Workbench layout. The host owns the viewport, each pane owns its scroll. */
 .rw-view {position:relative; display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden}

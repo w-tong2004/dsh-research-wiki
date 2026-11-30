@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { processSource, analyzePaper, analyzeProblem } from './processor.mjs'
 import { createJobs } from './jobs.mjs'
+import { createZoteroLauncher } from './zotero-link.mjs'
 
 export const name = 'research-wiki'
 const toolServices = ['tools', 'sandboxPolicy', 'approval', 'llm']
@@ -270,7 +271,8 @@ const browserViews = new Map([
   ['ccfa_exemplar', object({ query, limit })],
   ['status', tools.status.args], ['page', tools.page.args], ['progress', tools.progress.args],
   ['discover', tools.discover.args], ['read', tools.read.args],
-  ['search', tools.search.args], ['compare', tools.compare.args], ['graph', object(graphArgs)],
+  ['search', object({ ...tools.search.args.properties, include_titles: flag('Include exact paper title matches.') }, ['query'])],
+  ['compare', tools.compare.args], ['graph', object(graphArgs)],
   ['list_disagreements', object({ query, limit, offset })],
   ['read_disagreement', object({ disagreement_id: text('Disagreement ID.') }, ['disagreement_id'])],
 ])
@@ -335,6 +337,26 @@ function installControls(ctx, jobs, runtime) {
         result = { ok: true, value }
       } catch (error) {
         result = { ok: false, error: { code: 'wiki/control', message: error.message } }
+      }
+      return Response.json({ type: 'server-response', rpcId: message.rpcId, result })
+    },
+  })
+}
+
+function installZoteroLink(ctx, runtime) {
+  const openZotero = createZoteroLauncher(runtime)
+  // Like the browse routes, this exact /api route is authenticated and owner-only.
+  ctx.connection.fetch.register({
+    path: '/api/research-wiki/open-zotero', methods: ['POST'], requestBody: 'buffered',
+    async fetch(request) {
+      const message = await request.json().catch(() => null)
+      if (message?.type !== 'client-request' || message.method !== 'research-wiki/open-zotero' ||
+          typeof message.rpcId !== 'string') return new Response('Invalid request', { status: 400 })
+      let result
+      try {
+        result = { ok: true, value: await openZotero(message.payload, request.signal) }
+      } catch (error) {
+        result = { ok: false, error: { code: 'wiki/open-zotero', message: error.message } }
       }
       return Response.json({ type: 'server-response', rpcId: message.rpcId, result })
     },
@@ -519,7 +541,10 @@ export function apply(ctx, config = {}) {
   ctx.on?.('dispose', () => { jobs.pause(); return runtime.dispose() })
   if (config.mnemonBridge !== false) ctx.inject(['mnemonMemory'], scope =>
     createMnemonBridge(scope, (action, args) => runtime.run(action, args)))
-  ctx.inject(['connection'], web => installBrowserReader(web, runtime, jobs))
+  ctx.inject(['connection'], web => {
+    installBrowserReader(web, runtime, jobs)
+    installZoteroLink(web, runtime)
+  })
   ctx.inject(['connection', 'agents', 'sandboxPolicy', 'llm'], scope => installControls(scope, jobs, runtime))
   ctx.inject(toolServices, scope => installTools(scope, runtime, jobs, extractionRoute, auditRoute, config))
 }
