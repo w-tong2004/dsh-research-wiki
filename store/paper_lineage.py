@@ -1,10 +1,18 @@
-"""On-demand citation map for a selected paper revision or project."""
+"""Read-only citation maps grounded in reference text at a specific revision."""
 
 import json
 
 from . import library, pdf_ast, revisions
 from .cancellation import check_cancelled
 from .paper_relations import paper_catalog, _BIBLIOGRAPHY, _publication_year
+
+
+def _node(paper):
+    return {key: paper[key] for key in ("source_id", "digest", "kind", "title", "year", "year_basis")}
+
+
+def _has_reference_index(conn):
+    return conn is not None and all(library._has_table(conn, t) for t in ("source_sections", "source_references"))
 
 
 def _snapshot(conn, sid, digest):
@@ -58,6 +66,37 @@ def _references(conn, paper, indexed, resolve, focus, scope):
                    truncated=len(raw) != len(quote))
 
 
+def library_lineage(db, source_id=None, digest=None, target_id=None, target_digest=None):
+    """Return the whole published graph, or verify one displayed edge against both pinned revisions."""
+    pins = (source_id, digest, target_id, target_digest)
+    detail = any(value is not None for value in pins)
+    if detail:
+        if any(value is None for value in pins):
+            raise ValueError("Select an edge with source_id, digest, target_id and target_digest")
+        source_id, target_id = library._text(source_id, "source_id"), library._text(target_id, "target_id")
+        digest, target_digest = library._digest(digest), library._digest(target_digest)
+    with library._connection(db) as conn:
+        papers = {sid: paper for sid, paper in paper_catalog(conn).items() if paper["published"]}
+        resolve = pdf_ast.title_resolver((sid, paper["title"]) for sid, paper in papers.items())
+        indexed = _has_reference_index(conn)
+        if detail:
+            if any(sid not in papers or papers[sid]["digest"] != pin
+                   for sid, pin in ((source_id, digest), (target_id, target_digest))):
+                raise ValueError("论文的发布版本已更改，请刷新全库论文脉络。")
+            edge = next(_references(conn, papers[source_id], indexed, resolve, None, {target_id}), None)
+            if edge is None:
+                raise ValueError("当前书目无法确认这条直接引用，请刷新全库论文脉络。")
+            return {"citation": dict(edge, target_digest=target_digest)}
+
+        edges = []
+        for paper in papers.values():
+            check_cancelled()
+            for edge in _references(conn, paper, indexed, resolve, None, papers):
+                edges.append({"source_id": edge["source_id"], "target_id": edge["target_id"]})
+        return dict(papers=[_node(paper) for paper in papers.values()], citations=edges,
+                    total_papers=len(papers), total_citations=len(edges))
+
+
 def lineage(db, source_id=None, digest=None, project_id=None, limit=8, offset=0):
     if (source_id is None) == (project_id is None) or (digest is not None and source_id is None):
         raise ValueError("Select exactly one paper (source_id, optional digest) or project (project_id)")
@@ -101,7 +140,7 @@ def lineage(db, source_id=None, digest=None, project_id=None, limit=8, offset=0)
 
         scope = set(papers) if source_id else papers.keys() & pinned.keys()
         resolve = pdf_ast.title_resolver((sid, paper["title"]) for sid, paper in papers.items())
-        indexed = conn is not None and all(library._has_table(conn, t) for t in ("source_sections", "source_references"))
+        indexed = _has_reference_index(conn)
         edges = []
         for sid in sorted(scope):
             check_cancelled()
@@ -118,7 +157,6 @@ def lineage(db, source_id=None, digest=None, project_id=None, limit=8, offset=0)
             nodes.update((edge["source_id"], edge["target_id"]))
             edge["target_digest"] = papers[edge["target_id"]]["digest"]
         return dict(source_id=source_id, project_id=project_id,
-                    papers=[{k: papers[sid][k] for k in ("source_id", "digest", "kind", "title", "year", "year_basis")}
-                            for sid in sorted(nodes)], citations=displayed, total_citations=len(edges),
+                    papers=[_node(papers[sid]) for sid in sorted(nodes)], citations=displayed, total_citations=len(edges),
                     total_papers=len(related), unavailable_papers=unavailable, offset=offset,
                     next_offset=offset + limit if offset + limit < len(edges) else None)

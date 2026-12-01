@@ -5,7 +5,7 @@
 ```powershell
 npm ci
 npm ci --prefix ports
-npm run release -- dist/release-1.1.1
+npm run release -- dist/release-1.2.0
 ```
 
 指定一个新的输出目录。构建器生成 DSH 的 tgz、另两端的 zip 和 SHA-256 校验清单，并逐字节核对三份共享核心。Codex 从包含 .agents/plugins/marketplace.json 的外层目录安装。Antigravity 使用压缩包中的 research-wiki 作为插件根。

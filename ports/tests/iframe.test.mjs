@@ -27,8 +27,10 @@ async function clickThrough() {
     throw new Error('Timed out: ' + label + ' (' + document.body.innerText.slice(-300) + ')')
   }
   const includes = fragment => wait(() => document.body.innerText.includes(fragment), fragment)
-  const click = async label => (await wait(() => [...document.querySelectorAll('button')]
-    .find(b => !b.disabled && b.getClientRects().length && b.innerText.includes(label)), label)).click()
+  const click = async label => (await wait(() => {
+    const buttons=[...document.querySelectorAll('button')].filter(b=>!b.disabled && b.getClientRects().length)
+    return buttons.find(b=>b.innerText===label) || buttons.find(b=>b.innerText.includes(label))
+  }, label)).click()
   const expect = (condition, message) => { if (!condition) throw new Error(message) }
   const type = (input, value) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
@@ -40,7 +42,7 @@ async function clickThrough() {
     expect(document.documentElement.scrollWidth<=innerWidth+1,'horizontal overflow')
     expect(document.documentElement.style.colorScheme==='dark','theme mismatch')
     const tabs=[...document.querySelectorAll('nav[aria-label="主导航"] button')].map(b=>b.textContent)
-    expect(tabs.join('/')==='搜索/课题/经验','navigation')
+    expect(tabs.join('/')==='搜索/全库论文脉络/课题/经验','navigation')
     const input=searchBox()
     type(input,'预算')
     await new Promise(resolve=>setTimeout(resolve,30))
@@ -168,8 +170,79 @@ async function clickThrough() {
   } catch (e) { parent.postMessage({ fixtureResult: e.message }, '*') }
 }
 
+// Exercise the entire graph, including a disconnected three-paper chain and two isolates.
+async function clickThroughLibrary() {
+  async function wait(find, label) {
+    for (let i=0;i<240;i++) {
+      const result=find()
+      if(result) return result
+      await new Promise(resolve=>setTimeout(resolve,25))
+    }
+    throw Error('Timed out: '+label+' ('+document.body.innerText.slice(-350)+')')
+  }
+  const expect=(ok,reason)=>{if(!ok) throw Error(reason)}
+  const button=(scope,text)=>[...scope.querySelectorAll('button')].find(el=>el.getClientRects().length && el.textContent.includes(text))
+  const click=async(scope,text)=>(await wait(()=>button(scope,text),text)).click()
+  const findPaper=async title=>{
+    const input=await wait(()=>document.querySelector('input[aria-label="在图中查找论文"]'),'graph search')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,title)
+    input.dispatchEvent(new Event('input',{bubbles:true}))
+    await click(document,title)
+    return wait(()=>[...document.querySelectorAll('aside[aria-label="所选论文"]')].find(el=>el.textContent.includes(title)),title+' selected')
+  }
+  const byId=id=>'[data-paper="'+id+'"]'
+  try {
+    const nav=await wait(()=>document.querySelector('nav[aria-label="主导航"]'),'main navigation')
+    await click(nav,'全库论文脉络')
+    const svg=await wait(()=>document.querySelector('svg[aria-label="全库论文引用图"]'),'whole-library graph')
+    expect(svg.querySelectorAll('[data-paper]').length===302,'the full library must include the two disconnected papers')
+    expect(svg.querySelectorAll('[data-from][data-to]').length===1190,'truncated or duplicated citations')
+    const scale=()=>svg.querySelector(':scope > g').getAttribute('transform')
+    const initial=scale()
+    await click(document,'放大')
+    await wait(()=>scale()!==initial,'zoom changed the visible region')
+    await click(document,'全图')
+    await wait(()=>scale()===initial,'whole graph framing restored')
+    const bounds=svg.getBoundingClientRect()
+    const wheel={bubbles:true,cancelable:true,deltaY:-150,clientX:bounds.left+bounds.width/2,clientY:bounds.top+bounds.height/2}
+    expect(svg.dispatchEvent(new WheelEvent('wheel',wheel)),'ordinary page scrolling was intercepted')
+    expect(!svg.dispatchEvent(new WheelEvent('wheel',{...wheel,ctrlKey:true})),'modified wheel did not zoom the graph')
+    await wait(()=>scale()!==initial,'modified wheel changed the visible region')
+    await click(document,'全图')
+    await findPaper('独立论文甲')
+    expect(svg.querySelectorAll('[data-from="g300"],[data-to="g300"]').length===0,'isolate gained an edge')
+    const source=await findPaper('链条中游论文')
+    expect(source.textContent.includes('链条上游论文') && source.textContent.includes('链条下游论文'),'both citation directions in paper details')
+    await click(source,'链条下游论文')
+    await wait(()=>document.querySelector('aside[aria-label="所选论文"]')?.textContent.includes('打开论文原文') &&
+      document.querySelector('aside[aria-label="所选论文"]')?.textContent.includes('链条中游论文') &&
+      !document.querySelector('aside[aria-label="所选论文"]')?.textContent.includes('链条上游论文'),'followed adjacent paper')
+    const edge=svg.querySelector('[data-from="g298"][data-to="g299"]')
+    expect(edge && !svg.querySelector('[data-from="g299"][data-to="g298"]'),'bibliographic arrow runs from cited to citing')
+    expect(svg.querySelector(byId('g301')),'second isolated paper selectable')
+    const stroke=edge.querySelector('.rw-atlas-hit')
+    svg.scrollIntoView({block:'center'})
+    const hit=await wait(()=>{
+      for(const fraction of [.5,.3,.7,.4,.6,.2,.8]){
+        const point=stroke.getPointAtLength(stroke.getTotalLength()*fraction).matrixTransform(stroke.getScreenCTM())
+        const el=document.elementFromPoint(point.x,point.y)
+        if(el?.closest('[data-from]')===edge) return el
+      }
+    },'citation line could not be hit with a pointer')
+    hit.dispatchEvent(new MouseEvent('click',{bubbles:true}))
+    const evidence=await wait(()=>document.querySelector('aside[aria-label="引用依据"] blockquote'),'selected edge evidence')
+    expect(evidence.textContent==='[1] 作者. 链条中游论文. 2024.','edge returned wrong citation')
+    expect(document.documentElement.scrollWidth<=innerWidth+1,'whole-library graph overflows its host')
+    await click(evidence.closest('aside'),'定位参考文献原文')
+    await wait(()=>document.querySelector('mark')?.textContent==='[1] 作者. 链条中游论文. 2024.','original citation at pinned code-point offset')
+    await click(document,'‹ 返回')
+    await wait(()=>document.querySelector('aside[aria-label="引用依据"] blockquote')?.textContent==='[1] 作者. 链条中游论文. 2024.','return to selected graph edge')
+    parent.postMessage({fixtureResult:'passed'},'*')
+  } catch(e) { parent.postMessage({fixtureResult:e.message},'*') }
+}
+
 // The host proxies tools/call and deliberately never exposes its origin to the app.
-function hostScript(expectedVersion) {
+function hostScript(expectedVersion, graphOnly) {
   const iframe = document.querySelector('iframe')
   const methods = []
   let inFlight = 0
@@ -181,7 +254,7 @@ function hostScript(expectedVersion) {
   }
   addEventListener('message', async ({ data: msg, source }) => {
     if (source !== iframe.contentWindow) return
-    if(msg.fixtureResult==='passed' && !['limit','boundary','feedback','deactivate'].every(k=>messages.has(k))) return finish('missing explicit user operation: '+[...messages])
+    if(!graphOnly && msg.fixtureResult==='passed' && !['limit','boundary','feedback','deactivate'].every(k=>messages.has(k))) return finish('missing explicit user operation: '+[...messages])
     if (msg.fixtureResult) return finish(msg.fixtureResult)
     if (!msg.method) return
     methods.push(msg.method)
@@ -279,11 +352,41 @@ function fixture() {
     }
   }
 }
-async function checkIframe(t) {
+function graphFixture() {
+  const names=['链条上游论文','链条中游论文','链条下游论文','独立论文甲','独立论文乙']
+  const papers=Array.from({length:302},(_,i)=>({
+    source_id:'g'+i,digest:(i+1).toString(16).padStart(64,'0'),kind:'paper',
+    title:i<297?'示例研究 '+i:names[i-297],year:2024,year_basis:'fixture',
+  }))
+  const citations=[]
+  for(let i=0;i<297;i++) for(const delta of [1,3,23,53]){
+    citations.push({source_id:papers[i].source_id,target_id:papers[(i+delta)%297].source_id})
+  }
+  citations.push({source_id:'g298',target_id:'g297'},{source_id:'g299',target_id:'g298'})
+  const quote='[1] 作者. 链条中游论文. 2024.',prefix='🙂 正文\n参考文献\n',content=prefix+quote
+  const start=Array.from(prefix).length,end=Array.from(content).length
+  const fallback=fixture()
+  return request=>{
+    const {action,args}=request
+    if (action==='library_lineage') {
+      if(!args || !Object.keys(args).length) return {papers,citations,total_papers:302,total_citations:1190}
+      assert.deepEqual(args,{source_id:'g299',target_id:'g298',digest:papers[299].digest,target_digest:papers[298].digest})
+      return {citation:{...args,reference:1,start,end,page:3,quote,truncated:false}}
+    }
+    if(action==='read') {
+      assert.equal(args.source_id,'g299')
+      assert.equal(args.digest,papers[299].digest)
+      return {...papers[299],content,total_length:end,offset:0,end_offset:end}
+    }
+    return fallback(request)
+  }
+}
+
+async function checkIframe(t, {graphOnly=false,width=340}={}) {
   const page = await buildBrowserHtml()
   const profile = await mkdtemp(join(tmpdir(), 'research-wiki-iframe-'))
   let scanRemaining = 2
-  const query = fixture(() => scanRemaining)
+  const query = graphOnly ? graphFixture() : fixture(() => scanRemaining)
   const finished = Promise.withResolvers()
   const server = createServer(async (req, res) => {
     const chunks = []
@@ -299,14 +402,15 @@ async function checkIframe(t) {
     if (req.url === '/view') {
       res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
       const end = page.lastIndexOf('</body>')
-      return res.end(page.slice(0, end) + '<script>(' + clickThrough + ')()</script>' + page.slice(end))
+      const exercise = graphOnly ? clickThroughLibrary : clickThrough
+      return res.end(page.slice(0, end) + '<script>(' + exercise + ')()</script>' + page.slice(end))
     }
-    res.end('<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:340px;height:490px"></iframe><script>(' + hostScript +
-      ')(' + JSON.stringify(project.version) + ')</script>')
+    res.end('<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:'+width+'px;height:600px"></iframe><script>(' + hostScript +
+      ')(' + JSON.stringify(project.version) + ',' + graphOnly + ')</script>')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const browser = spawn(chrome, ['--headless', '--window-size=1000,650', '--disable-webgl', '--disable-dev-shm-usage',
+  const browser = spawn(chrome, ['--headless', '--window-size='+Math.max(1000,width+40)+',700', '--disable-webgl', '--disable-dev-shm-usage',
     '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile,
     'http://127.0.0.1:' + server.address().port], { windowsHide: true, stdio: 'ignore' })
   browser.once('error', error => finished.reject(error))
@@ -323,9 +427,9 @@ async function checkIframe(t) {
   const { result, methods, peak, zoteroLaunches } = await finished.promise
   assert.equal(result, 'passed')
   assert.ok(peak <= 3, `host had ${peak} simultaneous reads`)
-  assert.equal(zoteroLaunches, 1)
+  assert.equal(zoteroLaunches, graphOnly ? 0 : 1)
   const expectedMethods = ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'tools/call']
-  expectedMethods.push('ui/message')
+  if (!graphOnly) expectedMethods.push('ui/message')
   for (const expected of expectedMethods) {
     assert.ok(methods.includes(expected), expected)
   }
@@ -333,3 +437,7 @@ async function checkIframe(t) {
 
 const browserTest = { skip: !chrome && 'WIKI_TEST_CHROMIUM can point to a Chromium executable', timeout: 60000 }
 test('narrow MCP App searches pinned originals, compares project materials and reads successful procedures', browserTest, checkIframe)
+for (const width of [340,1160]) {
+  test(`the ${width}px whole-library graph locates an isolated paper and follows a pinned citation to its original`,
+    browserTest, t=>checkIframe(t,{graphOnly:true,width}))
+}

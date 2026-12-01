@@ -94,7 +94,7 @@ class ResearchWikiSmoke(unittest.TestCase):
         self.assertFalse(self.request("remove", {"source_id": "chat-B"})["removed"])
         review = self.request("compare", {"problem": problem})
         self.assertEqual([entry["evidence"] for entry in review["entries"]], [a])
-        self.assertEqual(self.request("graph")["replacement"], "paper_relations")
+        self.assertEqual(self.request("graph")["replacement"], "library_lineage")
 
     def test_incremental_directory_import_read_and_exclusion(self):
         inbox = self.directory / "inbox"

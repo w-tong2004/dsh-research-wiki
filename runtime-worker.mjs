@@ -17,7 +17,7 @@ export function defaultPython() {
 
 const readActions = new Set([
   'capabilities', 'read', 'progress', 'status', 'page', 'discussion_notes', 'compare',
-  'search_v1', 'search', 'discover', 'hybrid_search', 'paper_relations', 'paper_lineage', 'sections',
+  'search_v1', 'search', 'discover', 'hybrid_search', 'paper_relations', 'paper_lineage', 'library_lineage', 'sections',
   'batch_overview', 'batch_targets', 'job_status', 'index_status', 'list_aliases',
   'list_disagreements', 'read_disagreement', 'vocabulary', 'prepare_candidates',
   'experience_list', 'experience_resolve', 'experience_export', 'source_export', 'archive_list', 'archive_export',

@@ -68,7 +68,7 @@ test('standalone view survives its caller, shares the selected library and serve
   const status = await (await post({ action: 'status' })).json()
   assert.equal(status.value.counts.pending, 1)
   const tasks = await (await post({ action: 'job_status' })).json()
-  assert.equal((await (await post({action:'capabilities'})).json()).value.version, '1.1.1')
+  assert.equal((await (await post({action:'capabilities'})).json()).value.version, '1.2.0')
   assert.equal(tasks.value.pending, 1)
   assert.equal((await (await post({ action: 'read', args: { source_id: 'fixture' } })).json()).value.content, 'Shared source text')
   for (const change of [{ Origin: 'https://other.example' }, { 'Sec-Fetch-Site': 'cross-site' },

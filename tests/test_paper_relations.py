@@ -64,6 +64,43 @@ class PaperRelationsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             paper_lineage.lineage(self.db)
 
+    def test_library_map_uses_published_versions_and_retains_isolates(self):
+        a, b = "Control System Foundations", "Measured Intervention Outcomes"
+        body = f"Measured result.\n# References\n[1] Author. {b}. 2021.\n[2] Author. {b}. 2021."
+        aid = self.publish("a", a, body)
+        bid = self.publish("b", b, f"Measured result.\nReferences\n[1] {a}. 2020.")
+        self.publish("isolate", "Resource Budget Estimates", f"Measured result. We compare with {a}.")
+        self.stage("a", "Revised title awaits review", "This draft removes the bibliography.")
+        self.stage("new", b, "Another draft with a duplicate title.")
+        library.put(self.db, "note", "note", b, body, sha256(body.encode()).hexdigest())
+
+        graph = paper_lineage.library_lineage(self.db)
+        self.assertEqual(graph["total_papers"], 3)
+        self.assertEqual([p["source_id"] for p in graph["papers"]], ["a", "b", "isolate"])
+        self.assertEqual(graph["papers"][0]["digest"], aid)
+        self.assertEqual(graph["papers"][0]["title"], a)
+        self.assertEqual(graph["total_citations"], 2)
+        self.assertEqual(graph["citations"], [{"source_id": "a", "target_id": "b"},
+                                               {"source_id": "b", "target_id": "a"}])
+        pins = dict(source_id="a", digest=aid, target_id="b", target_digest=bid)
+        edge = paper_lineage.library_lineage(self.db, **pins)["citation"]
+        self.assertEqual({key: edge[key] for key in pins}, pins)
+        self.assertEqual(edge["quote"], body[edge["start"]:edge["end"]])
+        with self.assertRaisesRegex(ValueError, "source_id, digest, target_id and target_digest"):
+            paper_lineage.library_lineage(self.db, source_id="a")
+        with self.assertRaisesRegex(ValueError, "直接引用"):
+            paper_lineage.library_lineage(self.db, **{**pins, "source_id": "b", "digest": bid})
+
+        self.publish("b", "Adjusted Measured Intervention Outcomes", "Measured result. Corrected version.")
+        with self.assertRaisesRegex(ValueError, "发布版本"):
+            paper_lineage.library_lineage(self.db, **pins)
+        self.assertEqual(paper_lineage.library_lineage(self.db)["citations"], [])
+
+    def test_library_map_reads_empty_library_without_creating_it(self):
+        self.assertEqual(paper_lineage.library_lineage(self.db),
+                         {"papers": [], "citations": [], "total_papers": 0, "total_citations": 0})
+        self.assertFalse(Path(self.db).exists())
+
     def test_project_map_uses_selected_historical_references_and_excludes_outside_papers(self):
         a, b = "Control System Foundations", "Measured Intervention Outcomes"
         aid = self.publish("a", a, "Measured result.")

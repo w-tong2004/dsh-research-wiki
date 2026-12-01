@@ -20,7 +20,8 @@ TYPES = {"paper", "chat", "note", "trajectory", "exemplar"}
 
 # Retired actions stay recognizable for old clients, without loading their engines.
 RETIRED_ACTIONS = {
-    **dict.fromkeys(("graph", "graph_hierarchy", "graph_neighbors", "graph_edge_evidence", "paths",
+    "graph": "library_lineage",
+    **dict.fromkeys(("graph_hierarchy", "graph_neighbors", "graph_edge_evidence", "paths",
                      "communities"), "paper_relations"),
     **dict.fromkeys(("paper_matrix", "scan_disagreements", "analyze", "scan_next", "scan_commit", "disagreement_candidates",
                      "disagreement_targets", "disagreement_overview", "disagreement_finish"), "project_compare"),
@@ -289,8 +290,8 @@ def dispatch(request):
             return getattr(library, action)(db, **fields)
     if action == "capabilities":
         from store.search_index import FORMAT
-        return {"version": "1.1.1", "protocol_version": 1, "schema_version": library._SCHEMA_VERSION,
-                "index_format": FORMAT, "navigation": ["search", "projects", "experience"],
+        return {"version": "1.2.0", "protocol_version": 1, "schema_version": library._SCHEMA_VERSION,
+                "index_format": FORMAT, "navigation": ["search", "libraryLineage", "projects", "experience"],
                 "retired_actions": sorted(RETIRED_ACTIONS)}
     if action.startswith(("project_", "archive_")):
         from store import workspace
@@ -348,6 +349,9 @@ def dispatch(request):
         return operation[action](db, **args)
     if action == "remove":
         return {"removed": library.remove(db, args["source_id"], expected_digest=args.get("expected_digest"))}
+    if action == "library_lineage":
+        from store.paper_lineage import library_lineage
+        return library_lineage(db, **args)
     if action == "paper_lineage":
         from store.paper_lineage import lineage
         return lineage(db, **args)

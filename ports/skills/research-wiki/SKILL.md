@@ -7,6 +7,7 @@ description: 检索本地研究经验库，按原文核对论文，保存或取�
 
 - 想看覆盖范围，用 `wiki_query` 的 `index_status`。用 `search_v1` 查论文、笔记、课题或成功经验。需要原词精确匹配时设 `mode=exact`。阅读具体证据时用命中结果里的 `source_id`、`digest` 和字符偏移调用 `read`。答复标明来源和原句，并保留研究条件。
 - 用户要梳理论文引用脉络时，用 `wiki_query.paper_lineage` 读取单篇论文（`source_id`、`digest`）或所选课题（`project_id`）。每条连线的 `source_id` 为引用方，`target_id` 为被引方。可用引用方的版本和偏移回读参考文献原文。图上箭头从被引论文指向引用它的论文。
+- 用户要查看全库论文如何串联时，用 `wiki_query.library_lineage` 读取全部已发布论文和库内直接引用。核对具体连线时，同一操作传入两端的 ID 和版本（`source_id`、`digest`、`target_id`、`target_digest`），再按返回位置读参考文献。
 - 想保存选中的文字，用 `wiki_ingest` 的 `import`，给出稳定的 `source_id`。更新原文时沿用该 ID，并用刚读到的版本核验并发修改。已配置导入目录时，先查 `wiki_query.import_scopes`，再用 `wiki_ingest.import_file` 提交目录序号与相对路径。
 - 用户要求把讨论要点存到某篇论文下时，先匹配论文，重名或无法确认时请用户指定。用 `wiki_query.read` 取得论文 `source_id` 和当前 `digest`，用 `wiki_ingest.discussion_save` 提交 `paper_id`、`paper_digest` 和选定要点 `content`。分别标注有原文依据的内容、讨论判断和待核对问题。已经核对的原文通过 `evidence_refs` 记录论文版本、起止和原句；只改锚点要带 `expected_revision`，使用读取所得的 `note_revision`。只登记用户指定的内容，失败执行轨迹留在原实验目录。修改一条已有要点时附上该笔记的 `source_id` 和当前 `expected_digest`。
 - 用户要求带上某篇论文之前的讨论时，用 `wiki_query.discussion_notes` 列出该论文的笔记，再读与问题有关的几条。论文版本发生变化时先重查引用位置，按新版核对的要点另存一条。回答保留讨论判断与论文原文的出处。

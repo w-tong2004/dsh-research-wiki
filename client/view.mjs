@@ -2,8 +2,9 @@ import { createWorkbench } from './workbench.mjs'
 import { createReaderViews, readerStyles } from './reader.mjs'
 import { wikiStyles } from './style.mjs'
 import { createLineage } from './lineage.mjs'
+import { createLibraryLineage } from './library-lineage.mjs'
 
-const sections = { search: '搜索', projects: '课题', experience: '经验' }
+const sections = { search:'搜索', libraryLineage:'全库论文脉络', projects:'课题', experience:'经验' }
 const dimensions = {task:'任务',dataset:'数据集',metric:'指标',baseline:'基线',budget:'预算'}
 const conditionStates = {reported:'已报告',missing:'缺失',different:'条件不同',incomplete:'部分缺失'}
 const relations = {supports:'支持',limits:'限制',contradicts:'冲突'}
@@ -57,6 +58,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
   }
   const { Reader } = createReaderViews(React, { request:read, share, button, badge })
   const Lineage = createLineage(React, { useRequest, Result, button, openPaper:(go,paper)=>go(routeForHit(paper)) })
+  const LibraryLineage = createLibraryLineage(React, {useRequest, Result, button})
   function SearchResults({ hits, go }) {
     const groups = new Map()
     for (const hit of hits) {
@@ -424,6 +426,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
           h('input',{'aria-label':'新课题名称',value:title,placeholder:'新课题名称',onChange:e=>setTitle(e.target.value)}),
           h('button',{type:'submit',className:'rw-btn',disabled:!title.trim()||saving},'新建课题')),
         s==='project' ? h(Project,{key:route.id,route,go,version,onExport:fetchExport,perform}) :
+        s==='libraryLineage' ? h(LibraryLineage,{route,update:setRoute,version,openPaper:open}) :
         s==='lineage' ? h(Lineage,{key:JSON.stringify(route),route,go,version}) :
         s==='passage' ? h(Reader,{key:JSON.stringify(route),route,navigate:go,
           review:control?async args=>control('review',{args}):undefined,

@@ -102,4 +102,51 @@ export const wikiStyles = lineageStyles + `
 .rw-v1-form input {flex:1 1 180px}
 .rw-v1 .rw-export pre {white-space:pre-wrap;word-break:break-word}
 .rw-v1 .rw-list {margin-block:8px}
+.rw-v1 .rw-tabs {flex-wrap:wrap;column-gap:clamp(12px,3cqw,24px);row-gap:0}
+.rw-atlas {min-width:0}
+.rw-atlas-count {font-variant-numeric:tabular-nums;color:var(--rw-muted)}
+.rw-atlas-toolbar,.rw-atlas-zoom,.rw-atlas-panel header {display:flex;gap:8px;align-items:center}
+.rw-atlas-toolbar {flex-wrap:wrap;justify-content:space-between;margin:12px 0}
+.rw-atlas-search {position:relative;flex:1 1 190px;max-width:420px;min-width:0}
+.rw-atlas-search input {width:100%}
+.rw-atlas-matches {position:absolute;z-index:3;top:100%;left:0;right:0;max-height:200px;overflow:auto;overscroll-behavior:contain;padding:6px;background:var(--rw-paper);border:1px solid var(--rw-line);border-radius:6px;box-shadow:0 4px 10px #2222}
+.rw-atlas-matches .rw-link {display:block;width:100%;padding:5px;font-size:13px}
+.rw-atlas-columns {display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,24%);gap:12px;align-items:start}
+.rw-atlas-board {border:1px solid var(--rw-line);border-radius:10px;min-width:0;overflow:hidden}
+.rw-atlas-canvas {display:block;width:100%;height:clamp(300px,55vh,590px);touch-action:none;user-select:none;cursor:grab;background:var(--rw-paper)}
+.rw-atlas-canvas:active {cursor:grabbing}
+.rw-atlas-canvas:focus-visible {outline:2px solid var(--rw-accent);outline-offset:-2px}
+.rw-atlas-canvas [data-from],.rw-atlas-canvas [data-paper] {cursor:pointer}
+.rw-atlas-canvas [data-style=normal] {--edge:color-mix(in srgb,var(--rw-accent) 40%,var(--rw-paper));--edge-width:.72px;--edge-opacity:.67}
+.rw-atlas-canvas [data-style=dim] {--edge:var(--rw-line);--edge-opacity:.20;--edge-width:.62px}
+.rw-atlas-canvas [data-style=out] {--edge:light-dark(#9a5b1f,#e7ae79);--edge-width:1.65px}
+.rw-atlas-canvas [data-style=in],.rw-atlas-canvas [data-style=selected] {--edge:var(--rw-accent);--edge-width:1.85px}
+.rw-atlas-canvas [data-from]:hover,.rw-atlas-canvas [data-from]:focus-visible {--edge:var(--rw-ink);--edge-width:2.5px;--edge-opacity:1}
+.rw-atlas-line,.rw-atlas-hit {fill:none;vector-effect:non-scaling-stroke}
+.rw-atlas-line {stroke:var(--edge);stroke-width:var(--edge-width);opacity:var(--edge-opacity,1)}
+.rw-atlas-arrow {fill:var(--edge)}
+.rw-atlas-hit {pointer-events:stroke;stroke:transparent;stroke-width:7px}
+.rw-atlas-node {fill:var(--rw-node);stroke:var(--rw-paper);stroke-width:.9}
+.rw-atlas-canvas [data-muted=true] .rw-atlas-node {opacity:.24}
+.rw-atlas-canvas [data-focus=true] .rw-atlas-node,.rw-atlas-canvas [data-paper]:hover .rw-atlas-node {stroke:var(--rw-ink);stroke-width:2}
+.rw-atlas-label {paint-order:stroke;stroke:var(--rw-paper);fill:var(--rw-ink);pointer-events:none;stroke-linejoin:round;font-weight:600}
+.rw-atlas-isolates {pointer-events:none}
+.rw-atlas-isolates rect {fill:var(--rw-wash);stroke:var(--rw-line);stroke-dasharray:3 3}
+.rw-atlas-isolates text {fill:var(--rw-muted)}
+.rw-atlas-legend {border-top:1px solid var(--rw-line);padding:7px 10px;color:var(--rw-muted);font-size:12px}
+.rw-atlas-panel {display:grid;gap:7px;min-width:0;max-height:clamp(300px,62vh,650px);overflow:auto;padding:12px;border:1px solid var(--rw-line);border-radius:10px}
+.rw-atlas-panel header {justify-content:space-between}
+.rw-atlas-panel h3,.rw-atlas-panel h4 {font-size:14px;line-height:1.5}
+.rw-atlas-panel ul {margin:0;padding:0;list-style:none}
+.rw-atlas-panel li {display:grid;gap:2px;padding:6px 0}
+.rw-atlas-panel li+li,.rw-atlas-panel section {border-top:1px solid var(--rw-line)}
+.rw-atlas-panel section {padding-top:8px}
+.rw-atlas-panel .rw-link {font-size:13px;line-height:1.45;overflow-wrap:anywhere;text-align:start}
+.rw-atlas-panel .rw-atlas-evidence {color:var(--rw-muted)!important;font-size:12px}
+.rw-atlas-panel blockquote {font-size:13px;margin:0}
+@container (max-width:740px) {
+  .rw-atlas-columns {grid-template-columns:minmax(0,1fr)}
+  .rw-atlas-canvas {height:clamp(250px,48vh,430px)}
+  .rw-atlas-panel {max-height:325px}
+}
 `

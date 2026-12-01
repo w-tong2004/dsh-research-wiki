@@ -12,6 +12,7 @@ const archiveKinds = {query:string,kind:choice('exemplars','aliases','project_st
 const project_id = string
 export const readCapabilities = {
   capabilities: op('Read the shared Research Wiki 1.0 capability contract.'),
+  library_lineage: op('List all published paper nodes and direct citation pairs, including isolated papers. To read one citation, provide both displayed paper IDs and digests. source_id cites target_id.', {source_id:string,digest:string,target_id:string,target_digest:string}),
   paper_lineage: op('Read anchored direct citations for exactly one selected paper or project. Pass the displayed digest for a paper.', {source_id:string,digest:string,project_id,limit:integer,offset:integer}),
   paper_relations: op('Read currently published citations and recorded comparisons. For citations of a specific or pending revision, use paper_lineage with its digest.', {source_id:string,limit:integer,offset:integer}, ['source_id']),
   list_aliases: op('Read the existing terminology aliases.',{label_type:choice('problem','method'),limit:integer,offset:integer}),
@@ -45,7 +46,7 @@ export const writeCapabilities = {
   build_index: op('Build a bounded batch in the next search index generation. Repeat until complete.', { batch_size: integer, rebuild: bool }),
 }
 const removed = {
-  graph:'paper_relations', graph_hierarchy:'paper_relations', graph_neighbors:'paper_relations',
+  graph:'library_lineage', graph_hierarchy:'paper_relations', graph_neighbors:'paper_relations',
   graph_edge_evidence:'paper_relations', paths:'paper_relations', communities:'paper_relations',
   paper_matrix:'project_compare', ontology_suggest:'list_aliases', ontology_rebuild:'list_aliases', ontology_align:'list_aliases',
   compile_wiki:'project_export', wiki_lint:'project_materials',
@@ -58,7 +59,7 @@ export function retirement(action) {
   return { retired: true, protocol_version:1, action, replacement: removed[action], message: action + ' 已在 1.0 退役；请使用 ' + removed[action] + '。' }
 }
 export const capabilityReport = {
-  version:'1.1.1', protocol_version:1, schema_version:5, index_format:1, navigation: ['search','projects','experience'],
+  version:'1.2.0', protocol_version:1, schema_version:5, index_format:1, navigation: ['search','libraryLineage','projects','experience'],
   reads: [...Object.keys(readCapabilities),'read','sections','status','progress','discussion_notes','ccfa_project','ccfa_claim','experience_list','experience_resolve'],
   writes: [...Object.keys(writeCapabilities),'import','discussion_save','ccfa_project','ccfa_claim','experience_distill','experience_feedback'],
   compatibility: ['search','hybrid_search','discover'],
