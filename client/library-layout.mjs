@@ -1,143 +1,109 @@
 const compareTitle = (a,b) => a.paper.title.localeCompare(b.paper.title) || a.id.localeCompare(b.id)
 const byDegree = (a,b) => b.links.length-a.links.length || compareTitle(a,b)
-const turn = Math.PI * (3-Math.sqrt(5))
-export const nodeRadius=n=>3.1+Math.min(5,Math.sqrt(n.links.length)*.55)
+export const nodeRadius = n => 2.9+Math.min(3,Math.sqrt(n.links.length)*.36)
+export const cardWidth = 124
+export const cardHeight = 38
 
-function separateNodes(nodes, width, height) {
-  // Strongly connected hubs can converge onto the same point. Reserve space
-  // around each circle so that even a short citation has a visible arrow.
-  const grid=new Map(), cellSize=28, gap=8
-  let left=0, top=0, right=width, bottom=height
-  for (const n of [...nodes].sort(byDegree)) {
-    const radius=nodeRadius(n)
-    for (let i=0; ; i++) {
-      const step=3.5*Math.sqrt(i), x=n.x+step*Math.cos(i*turn), y=n.y+step*Math.sin(i*turn)
-      const col=Math.floor(x/cellSize), row=Math.floor(y/cellSize)
-      let free=true
-      for (let k=col-1; k<=col+1 && free; k++) for (let j=row-1; j<=row+1 && free; j++) {
-        free=!(grid.get(k+','+j) || []).some(m=>Math.hypot(x-m.x,y-m.y)<radius+nodeRadius(m)+gap)
-      }
-      if (!free) continue
-      n.x=x; n.y=y
-      const key=col+','+row
-      if (!grid.has(key)) grid.set(key,[])
-      grid.get(key).push(n)
-      left=Math.min(left,x-radius-4); right=Math.max(right,x+radius+4)
-      top=Math.min(top,y-radius-4); bottom=Math.max(bottom,y+radius+4)
-      break
-    }
-  }
-  for (const n of nodes) {n.x-=left; n.y-=top}
-  return {nodes,width:right-left,height:bottom-top}
-}
-
-function connectedLayout(nodes, links) {
-  const width = Math.max(80, Math.sqrt(nodes.length)*44)
-  const height = Math.max(65, width*.74)
-  // Nearby graph neighbors start near one another. A fixed number of relaxation
-  // steps keeps the map still between visits and costs nothing during navigation.
-  const ordered = [nodes[0]], seen = new Set(ordered)
-  for (let i=0; i<ordered.length; i++) {
-    for (const peer of ordered[i].peers) {
-      if (!seen.has(peer)) { seen.add(peer); ordered.push(peer) }
-    }
-  }
-  ordered.forEach((n,i) => {
-    const radius = 16*Math.sqrt(i)
-    n.x=radius*Math.cos(turn*i); n.y=radius*Math.sin(turn*i); n.vx=0; n.vy=0
-  })
-  const cellSize = 55
-  for (let step=0; step<85; step++) {
-    const grid = new Map()
-    for (const n of nodes) {
-      const col=Math.floor(n.x/cellSize), row=Math.floor(n.y/cellSize)
-      for (let dx=-1; dx<=1; dx++) for (let dy=-1; dy<=1; dy++) {
-        for (const m of grid.get((col+dx)+','+(row+dy)) || []) {
-          const x=n.x-m.x, y=n.y-m.y, dist=Math.max(1,Math.hypot(x,y))
-          const push=Math.max(0,1-dist/cellSize)*2.5/dist
-          n.vx+=x*push; n.vy+=y*push; m.vx-=x*push; m.vy-=y*push
-        }
-      }
-      const key=col+','+row
-      if (!grid.has(key)) grid.set(key,[])
-      grid.get(key).push(n)
-    }
-    for (const {source,target} of links) {
-      const x=target.x-source.x, y=target.y-source.y
-      const dist=Math.max(1,Math.hypot(x,y)), pull=(dist-35)*.026/dist
-      source.vx+=x*pull; source.vy+=y*pull; target.vx-=x*pull; target.vy-=y*pull
-    }
-    for (const n of nodes) {
-      n.x+=(n.vx=(n.vx-n.x*.001)*.64)
-      n.y+=(n.vy=(n.vy-n.y*.001)*.64)
-    }
-  }
-  let minX=Infinity, maxX=-Infinity, minY=Infinity, maxY=-Infinity
+// Follow only bibliographic edges with a strictly later year. A long, verified
+// chain gives the overview a readable starting point; all other edges remain inspectable.
+function chronologicalChain(nodes) {
+  let last=null
   for (const n of nodes) {
-    minX=Math.min(minX,n.x); maxX=Math.max(maxX,n.x)
-    minY=Math.min(minY,n.y); maxY=Math.max(maxY,n.y)
+    n.depth=1
+    n.weight=Math.log1p(n.links.length)
+    for (const {source,target} of n.links) {
+      if (source!==n || target.year===null || target.year>=n.year) continue
+      const depth=target.depth+1, weight=target.weight+Math.log1p(n.links.length)
+      if (depth>n.depth || (depth===n.depth && weight>n.weight)) {
+        n.previous=target; n.depth=depth; n.weight=weight
+      }
+    }
+    if (!last || n.depth>last.depth || (n.depth===last.depth && n.weight>last.weight)) last=n
   }
-  for (const n of nodes) {
-    n.x=maxX>minX ? 15+(n.x-minX)/(maxX-minX)*(width-30) : width/2
-    n.y=maxY>minY ? 15+(n.y-minY)/(maxY-minY)*(height-30) : height/2
-  }
-  return separateNodes(nodes,width,height)
-}
-
-function pack(tiles, rowWidth) {
-  let x=0, y=0, rowHeight=0, right=0
-  const origins=[]
-  for (const tile of tiles) {
-    if (x && x+tile.width>rowWidth+1) { x=0; y+=rowHeight+16; rowHeight=0 }
-    origins.push({x,y})
-    right=Math.max(right,x+tile.width)
-    rowHeight=Math.max(rowHeight,tile.height)
-    x+=tile.width+16
-  }
-  const width=right+24, height=y+rowHeight+24
-  return {width,height,origins, area:Math.max(width/1.65,height)**2}
+  const chain=[]
+  if (last?.depth>1) for (let node=last;node;node=node.previous) chain.unshift(node)
+  return chain
 }
 
 export function layoutLibrary(model) {
-  const nodes=model.papers.map(paper=>({paper,id:paper.source_id,peers:new Set(),links:[]}))
+  const nodes=model.papers.map(paper=>({paper,id:paper.source_id,year:Number.isInteger(paper.year)?paper.year:null,peers:new Set(),links:[]}))
   const byId=new Map(nodes.map(n=>[n.id,n]))
-  const links=model.citations.map(edge=>{
-    const source=byId.get(edge.source_id), target=byId.get(edge.target_id)
-    const link={source,target}
+  const links=model.citations.map(({source_id,target_id})=>{
+    const source=byId.get(source_id), target=byId.get(target_id), link={source,target}
     source.links.push(link); target.links.push(link)
     source.peers.add(target); target.peers.add(source)
     return link
   })
-  const ranked=[...nodes].sort(byDegree), visited=new Set(), groups=[], isolates=[]
-  for (const n of ranked) {
-    if (!n.links.length) { isolates.push(n); continue }
-    if (visited.has(n)) continue
-    const group=[n], edges=new Set()
-    visited.add(n)
-    for (let i=0; i<group.length; i++) {
-      const member=group[i]
-      for (const link of member.links) edges.add(link)
-      for (const peer of member.peers) if (!visited.has(peer)) { visited.add(peer); group.push(peer) }
+  const groups=new Map()
+  for (const n of nodes) {
+    if (!groups.has(n.year)) groups.set(n.year,[])
+    groups.get(n.year).push(n)
+  }
+  const years=[...groups.keys()].filter(year=>year!==null).sort((a,b)=>a-b)
+  const ordered=years.flatMap(year=>groups.get(year).sort(byDegree))
+  const chain=chronologicalChain(ordered)
+  if (groups.has(null)) years.push(null)
+  const bands=[], gridCols=10, pitch=13
+  let left=8, height=255
+  for (const year of years) {
+    const members=groups.get(year).sort(byDegree)
+    if (year===null && bands.length) left+=28
+    const byMonth=new Map()
+    for (const node of members) {
+      const month=node.paper.month
+      const key=Number.isInteger(month) && month>=1 && month<=12 ? month : null
+      if (!byMonth.has(key)) byMonth.set(key,[])
+      byMonth.get(key).push(node)
     }
-    groups.push(connectedLayout(group,edges))
+    const months=[...byMonth.keys()].filter(m=>m!==null).sort((a,b)=>a-b)
+    const monthly=year!==null && members.length>=36 && months.length>=2
+    if (byMonth.has(null)) months.push(null)
+    const band={year,key:String(year??'unknown'),left,members,monthly,slots:[],featured:[]}
+    const slots=monthly ? months.map(month=>({month,members:byMonth.get(month)})) : [{month:null,members}]
+    const primary=chain.find(n=>n.year===year)
+    let next=left
+    for (const slot of slots) {
+      slot.columns=monthly ? Math.ceil(Math.sqrt(slot.members.length*.7)) : members.length<=28 ? 1 : gridCols
+      slot.width=monthly ? Math.max(slot.month===null?46:29,slot.columns*pitch+10) :
+        Math.max(members.length===1?118:144,slot.columns*pitch+16)
+      slot.left=next;slot.x=next+slot.width/2;next+=slot.width
+    }
+    band.width=next-left;band.x=left+band.width/2;band.slots=slots
+    // The large latest year has many dated papers. Each month occupies its own
+    // horizontal space; a missing month gets a separate slot outside that sequence.
+    const occupied=[[],[],[]]
+    const first=slots.find(slot=>slot.members.includes(primary))
+    for (const slot of first?[first,...slots.filter(s=>s!==first)]:slots) {
+      const top=slot.members.includes(primary) ? [primary,...slot.members.filter(n=>n!==primary)] : slot.members
+      const candidates=top.slice(0,monthly?1:3)
+      for (const n of candidates) {
+        const width=monthly?105:Math.min(cardWidth,band.width-21)
+        const cardX=Math.max(left+width/2+5,Math.min(next-width/2-5,slot.x))
+        const row=occupied.findIndex(xs=>xs.every(v=>Math.abs(v-cardX)>width+5))
+        if (row<0) continue
+        occupied[row].push(cardX)
+        n.featured=true;n.cardLeft=cardX-width/2;n.cardWidth=width;n.x=slot.x;n.y=76+row*55
+        band.featured.push(n)
+      }
+      const others=slot.members.filter(n=>!n.featured)
+      const cols=Math.min(slot.columns,others.length)
+      others.forEach((n,i)=>{
+        n.x=slot.x+(i%cols-(cols-1)/2)*pitch
+        n.y=233+Math.floor(i/cols)*pitch
+      })
+    }
+    for (const n of members){n.band=band;height=Math.max(height,n.y+20)}
+    bands.push(band);left=next
   }
-  groups.sort((a,b)=>b.nodes.length-a.nodes.length || compareTitle(a.nodes[0],b.nodes[0]))
-  const tiles=[...groups]
-  if (isolates.length) {
-    const columns=Math.ceil(Math.sqrt(isolates.length*1.6))
-    isolates.forEach((n,i)=>{n.x=15+18*(i%columns); n.y=24+18*Math.floor(i/columns)})
-    tiles.push({nodes:isolates,width:Math.max(55,12+18*columns),height:21+18*Math.ceil(isolates.length/columns)})
+  // Prefer nearby connections for the two secondary cards. A single edge per
+  // card keeps the timeline legible and its directions come from real citations.
+  for (const n of nodes.filter(n=>n.featured)) {
+    const candidates=n.links.filter(e=>e.source===n && e.target.featured && e.target.year!==null && n.year!==null && e.target.year<=n.year)
+    const previous=candidates.find(e=>e.target===n.previous && chain.includes(n))
+    const nearest=candidates.sort((a,b)=>Number(a.target.year===n.year)-Number(b.target.year===n.year) || b.target.year-a.target.year || byDegree(a.target,b.target))[0]
+    if (previous) previous.overview='chain'
+    else if (nearest) nearest.overview='context'
   }
-  const widest=Math.max(1,...tiles.map(t=>t.width))
-  const typical=Math.sqrt(tiles.reduce((n,t)=>n+(t.width+16)*(t.height+16),0)*1.65)
-  const choices=[widest,typical,typical*1.25,typical*1.5].map(w=>pack(tiles,Math.max(widest,w)))
-  const packed=choices.reduce((best,v)=>v.area<best.area?v:best)
-  let isolatedBox=null
-  tiles.forEach((tile,i)=>{
-    const {x,y}=packed.origins[i]
-    for (const node of tile.nodes) { node.x+=x+12; node.y+=y+12; node.group=i }
-    if (tile.nodes===isolates) isolatedBox={x:x+12,y:y+12,width:tile.width,height:tile.height}
-  })
-  return {nodes,links,byId,ranked,alphabetical:[...nodes].sort(compareTitle),isolates,isolatedBox,
-    width:packed.width,height:packed.height}
+  return {nodes,links,byId,bands,chain,ranked:[...nodes].sort(byDegree),alphabetical:[...nodes].sort(compareTitle),
+    isolates:nodes.filter(n=>!n.links.length),width:Math.max(1,left+8),height}
 }

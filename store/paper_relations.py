@@ -1,6 +1,7 @@
 """Read-only paper relationships grounded in stored bibliographies and comparisons."""
 
 from collections import defaultdict
+from calendar import monthrange
 import json
 import re
 
@@ -33,6 +34,17 @@ def _publication_year(head):
     return None, None
 
 
+def _publication_month(head, year):
+    months = set()
+    for field in _DATE_FIELD.finditer(head):
+        date = re.match(r"[-/](\d{1,2})(?:[-/](\d{1,2}))?(?=$|[\s.,T'\";])", head[field.end():])
+        if date and int(field[1]) == year:
+            month = int(date[1])
+            if 1 <= month <= 12 and (date[2] is None or 1 <= int(date[2]) <= monthrange(year, month)[1]):
+                months.add(month)
+    return months.pop() if len(months) == 1 else None
+
+
 def paper_catalog(conn):
     """Prefer the published snapshot; keep pending-only papers available as paper choices."""
     if conn is None:
@@ -51,6 +63,7 @@ def paper_catalog(conn):
         head = _BIBLIOGRAPHY.split(paper.pop("header"), maxsplit=1)[0]
         year, year_basis = _publication_year(head)
         paper.update(kind="paper", year=year, year_basis=year_basis,
+                     month=_publication_month(head, year) if year_basis == "paper" else None,
                      pending_update=bool(paper["pending_update"]), published=bool(paper["published"]))
         papers[paper["source_id"]] = paper
     return papers

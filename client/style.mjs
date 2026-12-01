@@ -130,9 +130,31 @@ export const wikiStyles = lineageStyles + `
 .rw-atlas-canvas [data-muted=true] .rw-atlas-node {opacity:.24}
 .rw-atlas-canvas [data-focus=true] .rw-atlas-node,.rw-atlas-canvas [data-paper]:hover .rw-atlas-node {stroke:var(--rw-ink);stroke-width:2}
 .rw-atlas-label {paint-order:stroke;stroke:var(--rw-paper);fill:var(--rw-ink);pointer-events:none;stroke-linejoin:round;font-weight:600}
-.rw-atlas-isolates {pointer-events:none}
-.rw-atlas-isolates rect {fill:var(--rw-wash);stroke:var(--rw-line);stroke-dasharray:3 3}
-.rw-atlas-isolates text {fill:var(--rw-muted)}
+.rw-timeline-axis-bg,.rw-timeline-card {fill:var(--rw-paper)}
+.rw-timeline-axis {fill:var(--rw-muted);user-select:none}
+.rw-timeline-axis [data-year-group] {cursor:pointer}
+.rw-timeline-axis [data-year-group]:hover .rw-timeline-year {fill:var(--rw-accent)}
+.rw-timeline-year {font-weight:700;fill:var(--rw-ink);font-variant-numeric:tabular-nums}
+.rw-timeline-rule {stroke:var(--rw-accent);stroke-width:1}
+.rw-timeline-guides {pointer-events:none}
+.rw-timeline-guides line {stroke:var(--rw-line);stroke-dasharray:2 5;stroke-width:.65;vector-effect:non-scaling-stroke}
+.rw-timeline-plain {fill:var(--rw-paper)}
+.rw-timeline-stripe {fill:color-mix(in srgb,var(--rw-wash) 57%,var(--rw-paper))}
+.rw-timeline-undated {fill:var(--rw-wash);stroke:var(--rw-muted);stroke-dasharray:4 4}
+.rw-timeline-card {stroke:color-mix(in srgb,var(--rw-accent) 49%,var(--rw-paper));stroke-width:.9;vector-effect:non-scaling-stroke}
+.rw-timeline-title {font-weight:600;fill:var(--rw-ink);pointer-events:none}
+.rw-atlas-canvas [data-focus=true] .rw-timeline-card,.rw-atlas-canvas [data-paper]:hover .rw-timeline-card {stroke:var(--rw-accent);stroke-width:2;fill:var(--rw-tint)}
+.rw-atlas-canvas [data-muted=true] .rw-timeline-card {stroke:var(--rw-line)}
+.rw-atlas-canvas [data-muted=true] .rw-timeline-title {fill:var(--rw-muted)}
+.rw-atlas-canvas [data-style=hidden] {display:none}
+.rw-atlas-canvas [data-style=chain] {--edge:var(--rw-accent);--edge-width:1.9px}
+.rw-atlas-canvas [data-style=context] {--edge:color-mix(in srgb,var(--rw-accent) 64%,var(--rw-paper));--edge-width:1.15px}
+.rw-atlas-canvas [data-style=dim] {--edge-opacity:.11;pointer-events:none}
+.rw-atlas-canvas [data-style=dim] .rw-atlas-hit {pointer-events:none}
+.rw-timeline-index {margin:0;padding:0;list-style:none}
+.rw-timeline-index small {color:var(--rw-muted);font-variant-numeric:tabular-nums}
+.rw-timeline-all {display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap}
+.rw-atlas-toolbar select {max-width:100%}
 .rw-atlas-legend {border-top:1px solid var(--rw-line);padding:7px 10px;color:var(--rw-muted);font-size:12px}
 .rw-atlas-panel {display:grid;gap:7px;min-width:0;max-height:clamp(300px,62vh,650px);overflow:auto;padding:12px;border:1px solid var(--rw-line);border-radius:10px}
 .rw-atlas-panel header {justify-content:space-between}
@@ -144,6 +166,11 @@ export const wikiStyles = lineageStyles + `
 .rw-atlas-panel .rw-link {font-size:13px;line-height:1.45;overflow-wrap:anywhere;text-align:start}
 .rw-atlas-panel .rw-atlas-evidence {color:var(--rw-muted)!important;font-size:12px}
 .rw-atlas-panel blockquote {font-size:13px;margin:0}
+.rw-atlas-columns[data-overview=true] {grid-template-columns:minmax(0,1fr)}
+.rw-atlas-columns[data-overview=true] .rw-atlas-canvas {height:clamp(320px,47vh,490px)}
+.rw-atlas-columns[data-overview=true] .rw-atlas-panel {max-height:none}
+.rw-atlas-columns[data-overview=true] .rw-timeline-index {display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.rw-atlas-columns[data-overview=true] .rw-timeline-index li {border-top:1px solid var(--rw-line);align-content:start}
 @container (max-width:740px) {
   .rw-atlas-columns {grid-template-columns:minmax(0,1fr)}
   .rw-atlas-canvas {height:clamp(250px,48vh,430px)}

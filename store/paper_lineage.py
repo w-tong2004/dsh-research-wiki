@@ -1,10 +1,12 @@
 """Read-only citation maps grounded in reference text at a specific revision."""
 
 import json
+from collections import defaultdict
 
 from . import library, pdf_ast, revisions
 from .cancellation import check_cancelled
 from .paper_relations import paper_catalog, _BIBLIOGRAPHY, _publication_year
+from .paper_dates import apply_timeline_dates, bibliography_years
 
 
 def _node(paper):
@@ -88,12 +90,20 @@ def library_lineage(db, source_id=None, digest=None, target_id=None, target_dige
                 raise ValueError("当前书目无法确认这条直接引用，请刷新全库论文脉络。")
             return {"citation": dict(edge, target_digest=target_digest)}
 
+        apply_timeline_dates(papers)
+        fallback_years = defaultdict(set)
         edges = []
         for paper in papers.values():
             check_cancelled()
             for edge in _references(conn, paper, indexed, resolve, None, papers):
                 edges.append({"source_id": edge["source_id"], "target_id": edge["target_id"]})
-        return dict(papers=[_node(paper) for paper in papers.values()], citations=edges,
+                target = papers[edge["target_id"]]
+                if target["year"] is None and not edge["truncated"]:
+                    fallback_years[edge["target_id"]].update(bibliography_years(edge["quote"], target["title"]))
+        for sid, years in fallback_years.items():
+            if len(years) == 1:
+                papers[sid].update(year=next(iter(years)), year_basis="bibliography")
+        return dict(papers=[dict(_node(paper), month=paper["month"]) for paper in papers.values()], citations=edges,
                     total_papers=len(papers), total_citations=len(edges))
 
 

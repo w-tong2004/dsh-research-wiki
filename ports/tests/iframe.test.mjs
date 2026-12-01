@@ -197,18 +197,79 @@ async function clickThroughLibrary() {
     const svg=await wait(()=>document.querySelector('svg[aria-label="全库论文引用图"]'),'whole-library graph')
     expect(svg.querySelectorAll('[data-paper]').length===302,'the full library must include the two disconnected papers')
     expect(svg.querySelectorAll('[data-from][data-to]').length===1190,'truncated or duplicated citations')
+    const fill=selector=>getComputedStyle(svg.querySelector(selector)).fill
+    expect(fill('.rw-timeline-title')!==fill('.rw-timeline-card') && fill('.rw-timeline-year')!==fill('.rw-timeline-axis-bg'),
+      'timeline titles or years are drawn in their background color')
+    const allLines=document.querySelector('.rw-timeline-all input')
+    const visibleEdges=()=>[...svg.querySelectorAll('[data-from]')].filter(el=>getComputedStyle(el).display!=='none').length
+    const initialEdges=visibleEdges()
+    expect(!allLines.checked && initialEdges>0 && initialEdges<1190,'initial timeline should expose representative citations')
+    allLines.click()
+    await wait(()=>visibleEdges()===1190,'all edges can be disclosed')
+    allLines.click()
+    await wait(()=>visibleEdges()===initialEdges,'restored selected overview citations')
+    const bands=new Map()
+    const position=id=>new DOMPoint(0,0).matrixTransform(svg.querySelector(byId(id)).getCTM())
+    for (const node of svg.querySelectorAll('[data-paper]')) {
+      const i=Number(node.dataset.paper.slice(1))
+      const year=i<297 ? [2019,2020,2025,2026][i%4] : [2024,2024,2021,2016,null][i-297]
+      const band=String(year??'unknown')
+      expect(node.dataset.year===band,'paper placed in wrong year: '+node.dataset.paper)
+      if (!bands.has(band)) bands.set(band,[])
+      bands.get(band).push(position(node.dataset.paper).x)
+    }
+    const years=[...bands.keys()].filter(k=>k!=='unknown').sort()
+    for (let i=0;i<years.length;i++) {
+      const label=svg.querySelector('[data-year-group="'+years[i]+'"]')
+      expect(label?.textContent.includes(years[i]),'missing year label '+years[i])
+      if (i>0) expect(Math.max(...bands.get(years[i-1])) < Math.min(...bands.get(years[i])),'overlapping timeline columns '+years[i])
+    }
+    const undated=svg.querySelector('[data-year-group="unknown"]')
+    expect(undated && /年份|待核|未定|待定/.test(undated.textContent),'unverified dates need their own labeled group')
+    expect(bands.get('unknown').every(x=>x<Math.min(...bands.get(years[0])) || x>Math.max(...bands.get(years.at(-1)))),
+      'undated paper silently merged into the chronology')
+    const monthXs=new Map()
+    for(const node of svg.querySelectorAll('[data-paper][data-year="2025"]')){
+      const i=Number(node.dataset.paper.slice(1)), month=[1,6,null][Math.floor(i/4)%3]
+      expect(node.dataset.month===String(month??'unknown'),'incorrect month assigned to '+node.dataset.paper)
+      const key=month??'unknown'
+      if(!monthXs.has(key)) monthXs.set(key,[])
+      monthXs.get(key).push(position(node.dataset.paper).x)
+    }
+    expect(Math.max(...monthXs.get(1))<Math.min(...monthXs.get(6)),'January/June positions overlap')
+    for(const suffix of ['01','06','unknown']) expect(svg.querySelector('[data-month-group="2025-'+suffix+'"]'),
+      'missing month label '+suffix)
+    expect(monthXs.get('unknown').every(x=>x<Math.min(...monthXs.get(1)) || x>Math.max(...monthXs.get(6))),
+      'month-unknown paper assigned a position within a dated month interval')
     const scale=()=>svg.querySelector(':scope > g').getAttribute('transform')
     const initial=scale()
     await click(document,'放大')
     await wait(()=>scale()!==initial,'zoom changed the visible region')
     await click(document,'全图')
-    await wait(()=>scale()===initial,'whole graph framing restored')
+    await wait(()=>{
+      const canvas=svg.getBoundingClientRect()
+      return [...svg.querySelectorAll('[data-paper]')].every(n=>{
+        const p=new DOMPoint(0,0).matrixTransform(n.getScreenCTM())
+        return p.x>=canvas.left-1 && p.x<=canvas.right+1 && p.y>=canvas.top-1 && p.y<=canvas.bottom+1
+      })
+    },'all papers fit in the full graph view')
+    const whole=scale()
     const bounds=svg.getBoundingClientRect()
     const wheel={bubbles:true,cancelable:true,deltaY:-150,clientX:bounds.left+bounds.width/2,clientY:bounds.top+bounds.height/2}
     expect(svg.dispatchEvent(new WheelEvent('wheel',wheel)),'ordinary page scrolling was intercepted')
     expect(!svg.dispatchEvent(new WheelEvent('wheel',{...wheel,ctrlKey:true})),'modified wheel did not zoom the graph')
-    await wait(()=>scale()!==initial,'modified wheel changed the visible region')
+    await wait(()=>scale()!==whole,'modified wheel changed the visible region')
     await click(document,'全图')
+    await wait(()=>scale()===whole,'whole graph framing restored')
+    svg.querySelector('[data-year-group="2025"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+    const yearPanel=await wait(()=>{
+      const p=document.querySelector('aside[aria-label="论文导航"]')
+      return p?.querySelector('h3')?.textContent.includes('2025') && p
+    },'open the year from its axis label')
+    expect(yearPanel.querySelectorAll('li button').length===bands.get('2025').length,'year detail missing papers')
+    const jump=document.querySelector('select[aria-label="定位年份"]')
+    jump.value='unknown';jump.dispatchEvent(new Event('change',{bubbles:true}))
+    await wait(()=>document.querySelector('aside[aria-label="论文导航"]')?.textContent.includes('独立论文乙'),'jump to an undated paper')
     await findPaper('独立论文甲')
     expect(svg.querySelectorAll('[data-from="g300"],[data-to="g300"]').length===0,'isolate gained an edge')
     const source=await findPaper('链条中游论文')
@@ -219,6 +280,7 @@ async function clickThroughLibrary() {
       !document.querySelector('aside[aria-label="所选论文"]')?.textContent.includes('链条上游论文'),'followed adjacent paper')
     const edge=svg.querySelector('[data-from="g298"][data-to="g299"]')
     expect(edge && !svg.querySelector('[data-from="g299"][data-to="g298"]'),'bibliographic arrow runs from cited to citing')
+    expect(position('g298').x>position('g299').x,'a citation against the displayed year order must retain its original direction')
     expect(svg.querySelector(byId('g301')),'second isolated paper selectable')
     const stroke=edge.querySelector('.rw-atlas-hit')
     svg.scrollIntoView({block:'center'})
@@ -237,6 +299,12 @@ async function clickThroughLibrary() {
     await wait(()=>document.querySelector('mark')?.textContent==='[1] 作者. 链条中游论文. 2024.','original citation at pinned code-point offset')
     await click(document,'‹ 返回')
     await wait(()=>document.querySelector('aside[aria-label="引用依据"] blockquote')?.textContent==='[1] 作者. 链条中游论文. 2024.','return to selected graph edge')
+    const sameYear=await findPaper('链条上游论文')
+    await click(sameYear,'查看引用依据')
+    const sameYearQuote='[1] 作者. 链条上游论文. 2024.'
+    await wait(()=>document.querySelector('aside[aria-label="引用依据"] blockquote')?.textContent===sameYearQuote,'same-year citation evidence')
+    await click(document.querySelector('aside[aria-label="引用依据"]'),'定位参考文献原文')
+    await wait(()=>document.querySelector('mark')?.textContent===sameYearQuote,'same-year original at pinned offset')
     parent.postMessage({fixtureResult:'passed'},'*')
   } catch(e) { parent.postMessage({fixtureResult:e.message},'*') }
 }
@@ -356,27 +424,34 @@ function graphFixture() {
   const names=['链条上游论文','链条中游论文','链条下游论文','独立论文甲','独立论文乙']
   const papers=Array.from({length:302},(_,i)=>({
     source_id:'g'+i,digest:(i+1).toString(16).padStart(64,'0'),kind:'paper',
-    title:i<297?'示例研究 '+i:names[i-297],year:2024,year_basis:'fixture',
+    title:i<297?'示例研究 '+i:names[i-297],
+    year:i<297?[2019,2020,2025,2026][i%4]:[2024,2024,2021,2016,null][i-297],year_basis:i===301?null:'paper',
+    month:i<297 && i%4===2?[1,6,null][Math.floor(i/4)%3]:null,
   }))
   const citations=[]
   for(let i=0;i<297;i++) for(const delta of [1,3,23,53]){
     citations.push({source_id:papers[i].source_id,target_id:papers[(i+delta)%297].source_id})
   }
   citations.push({source_id:'g298',target_id:'g297'},{source_id:'g299',target_id:'g298'})
-  const quote='[1] 作者. 链条中游论文. 2024.',prefix='🙂 正文\n参考文献\n',content=prefix+quote
-  const start=Array.from(prefix).length,end=Array.from(content).length
+  const prefix='🙂 正文\n参考文献\n', start=Array.from(prefix).length
+  const quotes={g298:'[1] 作者. 链条上游论文. 2024.',g299:'[1] 作者. 链条中游论文. 2024.'}
   const fallback=fixture()
   return request=>{
     const {action,args}=request
     if (action==='library_lineage') {
       if(!args || !Object.keys(args).length) return {papers,citations,total_papers:302,total_citations:1190}
-      assert.deepEqual(args,{source_id:'g299',target_id:'g298',digest:papers[299].digest,target_digest:papers[298].digest})
+      const i=Number(args.source_id.slice(1)), quote=quotes[args.source_id]
+      assert.ok(quote,'unknown fixture edge')
+      assert.deepEqual(args,{source_id:'g'+i,target_id:'g'+(i-1),digest:papers[i].digest,target_digest:papers[i-1].digest})
+      const end=start+Array.from(quote).length
       return {citation:{...args,reference:1,start,end,page:3,quote,truncated:false}}
     }
     if(action==='read') {
-      assert.equal(args.source_id,'g299')
-      assert.equal(args.digest,papers[299].digest)
-      return {...papers[299],content,total_length:end,offset:0,end_offset:end}
+      const i=Number(args.source_id.slice(1)),quote=quotes[args.source_id]
+      assert.ok(quote)
+      assert.equal(args.digest,papers[i].digest)
+      const content=prefix+quote, end=Array.from(content).length
+      return {...papers[i],content,total_length:end,offset:0,end_offset:end}
     }
     return fallback(request)
   }
@@ -438,6 +513,6 @@ async function checkIframe(t, {graphOnly=false,width=340}={}) {
 const browserTest = { skip: !chrome && 'WIKI_TEST_CHROMIUM can point to a Chromium executable', timeout: 60000 }
 test('narrow MCP App searches pinned originals, compares project materials and reads successful procedures', browserTest, checkIframe)
 for (const width of [340,1160]) {
-  test(`the ${width}px whole-library graph locates an isolated paper and follows a pinned citation to its original`,
+  test(`the ${width}px whole-library timeline orders years, keeps isolates and opens original references across and within years`,
     browserTest, t=>checkIframe(t,{graphOnly:true,width}))
 }

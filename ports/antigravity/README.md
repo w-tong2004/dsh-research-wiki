@@ -5,7 +5,7 @@
 
 准备 Node.js 22+、Python 3.10+ 和支持 MCP Apps 的 Antigravity 桌面版。左侧入口已在 Windows 上的 Antigravity 2.36.0 实测。已有符合要求的 DSH 配套 Python 时，插件会优先复用。[Antigravity MCP Apps 文档](https://antigravity.google/docs/mcp-apps/)
 
-1. 解压 1.2.0 安装包，`research-wiki` 目录应包含 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。
+1. 解压 1.2.1 安装包，`research-wiki` 目录应包含 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。
 2. 退出 Antigravity。在 Windows 文件资源管理器的地址栏输入 `%USERPROFILE%\.gemini\config\plugins`，把整个 `research-wiki` 文件夹复制进去。首次安装可创建缺少的目录。升级时覆盖同名插件文件。如果曾修改 `mcp_config.json`，先记录自定义设置，覆盖后重新填入。
 3. 核对最终路径是 `%USERPROFILE%\.gemini\config\plugins\research-wiki\plugin.json`。用平时的快捷方式重新打开 Antigravity。
 

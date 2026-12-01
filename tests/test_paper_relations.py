@@ -1,9 +1,12 @@
 from hashlib import sha256
 from pathlib import Path
+import os
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from store import ccfa_builtin, knowledge, library, paper_lineage, paper_relations, workspace
+from store import ccfa_builtin, knowledge, library, paper_dates, paper_lineage, paper_relations, workspace
 
 
 class PaperRelationsTest(unittest.TestCase):
@@ -100,6 +103,111 @@ class PaperRelationsTest(unittest.TestCase):
         self.assertEqual(paper_lineage.library_lineage(self.db),
                          {"papers": [], "citations": [], "total_papers": 0, "total_citations": 0})
         self.assertFalse(Path(self.db).exists())
+
+    def test_timeline_dates_use_a_registered_identifier_or_consistent_reference_dates(self):
+        a = "Prior Results on Temporal Ordering"
+        b = "Conflicting Editions of an Analysis"
+        self.publish("prior", a, "Measured result.")
+        self.publish("conflict", b, "Measured result.")
+        self.publish("arxiv-2509.12345v2", "Newer Study", f"Measured result.\nReferences\n[1] {a}. 2019.\n[2] {b}. 2022.")
+        self.publish("arxiv-2519.12345", "Invalid Submission Month", f"Measured result.\nReferences\n[1] {b}. 2021.")
+        self.publish("unknown", "Spring 2023 Award Recipients", "Measured result. arXiv:2510.12345 is related work.")
+        self.publish("dated", "Reported Publication Date", "Published: 2002-02-28\nMeasured result.")
+        self.publish("invalid", "Invalid Publication Month", "Published: 2002-02-30\nMeasured result.")
+        with patch.object(paper_dates, "_zotero_dates", side_effect=AssertionError("unnecessary Zotero read")):
+            graph = paper_lineage.library_lineage(self.db)
+        dates = {p["source_id"]: (p["year"], p["month"], p["year_basis"]) for p in graph["papers"]}
+        self.assertEqual(dates["arxiv-2509.12345v2"], (2025, 9, "arxiv_id"))
+        self.assertEqual(dates["arxiv-2519.12345"], (None, None, None))
+        self.assertEqual(dates["prior"], (2019, None, "bibliography"))
+        self.assertEqual(dates["conflict"], (None, None, None))
+        self.assertEqual(dates["unknown"], (None, None, None))
+        self.assertEqual(dates["dated"], (2002, 2, "paper"))
+        self.assertEqual(dates["invalid"], (2002, None, "paper"))
+
+    def test_timeline_zotero_dates_require_a_matching_undeleted_personal_item(self):
+        db = Path(self.db).with_name("zotero.sqlite")
+        backup = db.with_suffix(".sqlite.bak")
+        with sqlite3.connect(db) as conn:
+            conn.executescript("""
+                CREATE TABLE libraries(libraryID INTEGER, type TEXT);
+                CREATE TABLE items(itemID INTEGER, libraryID INTEGER, key TEXT);
+                CREATE TABLE itemData(itemID INTEGER,fieldID INTEGER,valueID INTEGER);
+                CREATE TABLE fields(fieldID INTEGER,fieldName TEXT);
+                CREATE TABLE itemDataValues(valueID INTEGER,value TEXT);
+                CREATE TABLE deletedItems(itemID INTEGER);
+                INSERT INTO libraries VALUES(1,'user'),(2,'group');
+                INSERT INTO fields VALUES(1,'title'),(2,'date'),(3,'url'),(4,'DOI');
+            """)
+            for i, (key, title, date, lid) in enumerate([
+                ("AAAA1111", "The First Study", "2024-02-29 February 29, 2024", 1),
+                ("BBBB2222", "A Different Work", "2020-00-00 2020", 1),
+                ("CCCC3333", "Dates Without Months", "2023-00-00 2023", 1),
+                ("DDDD4444", "Deleted Paper", "2019-01-01", 1),
+                ("EEEE5555", "Group Paper", "2022-03-01", 2),
+                ("FFFF6666", "Invalid Date", "2023-02-29", 1),
+            ], 1):
+                conn.execute("INSERT INTO items VALUES(?,?,?)", (i, lid, key))
+                conn.executemany("INSERT INTO itemData VALUES(?,?,?)", [(i, 1, 2*i), (i, 2, 2*i+1)])
+                conn.executemany("INSERT INTO itemDataValues VALUES(?,?)", [(2*i, title), (2*i+1, date)])
+                self.publish("zotero-user-" + key, title if i != 2 else "An Unrelated Renamed Item", "Measured result.")
+            conn.execute("INSERT INTO deletedItems VALUES(4)")
+            conn.executemany("INSERT INTO itemDataValues VALUES(?,?)", [
+                (101, "https://arxiv.org/abs/2403.12345v3"),
+                (102, "10.48550/arXiv.2403.12345"),
+            ])
+            conn.executemany("INSERT INTO itemData VALUES(?,?,?)", [(3, 3, 101), (3, 4, 102)])
+        conn.close()
+        with patch.dict(os.environ, {"DSH_RESEARCH_WIKI_ZOTERO_DB": str(db)}):
+            result = {p["source_id"][-8:]: p for p in paper_lineage.library_lineage(self.db)["papers"]}
+            self.assertEqual((result["AAAA1111"]["year"], result["AAAA1111"]["month"],
+                              result["AAAA1111"]["year_basis"]), (2024, 2, "zotero"))
+            self.assertEqual((result["CCCC3333"]["year"], result["CCCC3333"]["month"],
+                              result["CCCC3333"]["year_basis"]), (2024, 3, "arxiv_id"))
+            for key in ("BBBB2222", "DDDD4444", "EEEE5555", "FFFF6666"):
+                self.assertIsNone(result[key]["year"])
+            backup.write_bytes(db.read_bytes())
+            locked = sqlite3.connect(db)
+            self.addCleanup(locked.close)
+            locked.execute("BEGIN EXCLUSIVE")
+            graph = paper_lineage.library_lineage(self.db)
+            self.assertEqual(graph["papers"][0]["year_basis"], "zotero_backup")
+            self.assertFalse(Path(str(backup) + "-wal").exists())
+            self.assertFalse(Path(str(backup) + "-shm").exists())
+            Path(str(backup) + "-journal").write_bytes(b"backup in progress")
+            self.assertIsNone(paper_lineage.library_lineage(self.db)["papers"][0]["year"])
+            locked.rollback()
+            with locked:
+                locked.execute("INSERT INTO deletedItems VALUES(1)")
+            self.assertIsNone(paper_lineage.library_lineage(self.db)["papers"][0]["year"])
+
+    def test_timeline_uses_only_the_article_own_canonical_identifiers(self):
+        year = "2026-04-23"
+        neurips = "https://proceedings.neurips.cc/paper_files/paper/2025/hash/" + "a" * 32 + "-Abstract-Conference.html"
+        cases = [
+            (year, neurips, "", (2025, None, "proceedings")),
+            ("2025-12-04", neurips, "", (2025, 12, "zotero")),
+            (None, "https://aclanthology.org/2024.acl-long.24/", "10.18653/v1/2024.acl-long.24", (2024, None, "proceedings")),
+            (year, "https://ieeexplore.ieee.org/abstract/document/12345678", "10.1109/ICRA54321.2024.12345678", (2024, None, "proceedings")),
+            (year, "https://ieeexplore.ieee.org/abstract/document/123", "10.1109/ICRA54321.2024.12345678", (2026, 4, "zotero")),
+            (year, "https://proceedings.mlr.press/v267/example25a.html", "", (2026, 4, "zotero")),
+            (year, "https://arxiv.org/pdf/2602.12345v2.pdf", "", (2026, 2, "arxiv_id")),
+            (year, "https://arxiv.org/html/2610.12345", "", (2026, 10, "arxiv_id")),
+            (None, "", "10.48550/arXiv.2308.12345", (2023, 8, "arxiv_id")),
+            (year, "https://arxiv.org/abs/2503.12345", "10.48550/arxiv.2503.54321", (2026, 4, "zotero")),
+            (year, "https://arxiv.org.example.com/abs/2308.12345", "", (2026, 4, "zotero")),
+            (year, "https://arxiv.org/abs/2614.12345", "", (2026, 4, "zotero")),
+            (year, "https://arxiv.org/search/?query=2308.12345", "", (2026, 4, "zotero")),
+        ]
+        for date, url, doi, expected in cases:
+            with self.subTest(url=url, doi=doi):
+                self.assertEqual(paper_dates._record_date(date, url, doi, "zotero"), expected)
+        preprint = "PDF: https://arxiv.org/pdf/2211.09935"
+        self.assertEqual(paper_dates._record_date(year, neurips, "", "zotero", "Venue: 2025\n" + preprint),
+                         (2022, 11, "arxiv_id"))
+        for notes in ("Related " + preprint, preprint + " with errata", "Cites https://arxiv.org/pdf/2211.09935",
+                      preprint + "\nPDF: https://arxiv.org/pdf/2401.12345"):
+            self.assertEqual(paper_dates._record_date(year, neurips, "", "zotero", notes), (2025, None, "proceedings"))
 
     def test_project_map_uses_selected_historical_references_and_excludes_outside_papers(self):
         a, b = "Control System Foundations", "Measured Intervention Outcomes"
