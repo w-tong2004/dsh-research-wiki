@@ -220,20 +220,12 @@ def run(conn, args, db=None):
                     else:
                         finding["numeric_warnings"] = evidence.check_review(sentence, chosen["evidence"])
                 if db and finding["status"] == "needs_review" and sentence:
-                    from . import hybrid_search
+                    from . import search_v1
 
                     cache_key = (sid, sentence)
                     if cache_key not in search_cache and len(search_cache) < 24:
-                        if (
-                            library._has_table(conn, "bge_chunks")
-                            and conn.execute(
-                                "SELECT 1 FROM bge_chunks WHERE source_id=? AND digest=? LIMIT 1",
-                                (sid, source["digest"]),
-                            ).fetchone()
-                        ):
-                            search = hybrid_search.search(
-                                db, sentence[:2000], limit=3, source_id=sid, graph_rank={"entries": []}
-                            )
+                        search = search_v1.search(db, sentence[:2000], limit=3, source_id=sid, rerank=False)
+                        if search["hits"]:
                             search_cache[cache_key] = [
                                 {
                                     "source_id": sid,

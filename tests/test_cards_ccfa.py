@@ -19,13 +19,13 @@ class CardLedgerTests(unittest.TestCase):
         return {"source_id": sid, "digest": digest, "start": 0, "end": len(content)}
 
     def test_distill_receipts_dedup_feedback_and_staleness(self):
-        ref = self.source("session", "progress: wait\nError: stale cache\nreset local cache\ntests passed")
+        ref = self.source("session", "progress: wait\nError: stale cache\nreset local cache\ntests passed\nTASK ACCEPTANCE: PASS")
         card = experience.dispatch(self.db, "experience_distill", ref)
         self.assertEqual(card["kind"], "skill")
         self.assertFalse(experience.dispatch(self.db, "experience_distill", ref)["changed"])
         read = experience.dispatch(self.db, "experience_resolve", {"uri": card["uri"], "level": "L2"})
         self.assertIn("reset local cache", read["steps"])
-        self.assertTrue(read["source"]["quote"].endswith("tests passed"))
+        self.assertTrue(read["source"]["quote"].endswith("TASK ACCEPTANCE: PASS"))
         with self.assertRaisesRegex(ValueError, "separate"):
             experience.dispatch(
                 self.db,
@@ -110,6 +110,7 @@ class CardLedgerTests(unittest.TestCase):
             {"type": "tool_call", "name": "run", "arguments": {"cmd": "refresh-cache"}},
             {"type": "tool_call", "name": "run", "arguments": {"cmd": "run-tests"}},
             {"type": "tool_result", "content": "4 passed", "exit_code": 0},
+            {"type": "tool_result", "content": "TASK ACCEPTANCE: PASS"},
             {"role": "assistant", "content": "pretend further failure to check boundaries"},
         ]
         for fmt in ("jsonl", "envelope"):
@@ -132,13 +133,9 @@ class CardLedgerTests(unittest.TestCase):
         ref = self.source("assistant-only", json.dumps({"role": "assistant", "content": "tests passed"}))
         with self.assertRaisesRegex(ValueError, "observed"):
             experience.dispatch(self.db, "experience_distill", ref)
-        ref = self.source(
-            "failed",
-            json.dumps({"role": "tool", "content": "Error: broken configuration"})
-            + "\n"
-            + json.dumps({"role": "assistant", "content": "tests passed"}),
-        )
-        self.assertEqual(experience.dispatch(self.db, "experience_distill", ref)["kind"], "lesson")
+        with self.assertRaisesRegex(ValueError, "whole-task"):
+            self.source("failed", json.dumps({"role": "tool", "content": "Error: broken configuration"})
+                        + "\n" + json.dumps({"role": "assistant", "content": "TASK ACCEPTANCE: PASS"}))
         durable = [
             {
                 "type": "tool/result",
@@ -172,6 +169,7 @@ class CardLedgerTests(unittest.TestCase):
                 },
             ]
         )
+        durable.append({"role": "tool", "content": "TASK ACCEPTANCE: PASS"})
         ref = self.source("teams-verified", "\n".join(map(json.dumps, durable)), "trajectory")
         card = experience.dispatch(self.db, "experience_distill", ref)
         self.assertEqual(card["kind"], "skill")
@@ -201,7 +199,7 @@ class CardLedgerTests(unittest.TestCase):
                 )
 
     def test_private_policy_after_native_sync_and_historical_snapshots(self):
-        ccfa.dispatch(
+        project = ccfa.dispatch(
             self.db,
             "ccfa_project",
             {
@@ -221,6 +219,7 @@ class CardLedgerTests(unittest.TestCase):
                     "project": {"short_name": "alphabeta"},
                     "public_terms": ["Alpha", "Beta", "draftkey", "topic"],
                 },
+                "revision":project["revision"],
             },
         )
         report = ccfa.dispatch(self.db, "ccfa_monitor", {"project_id": "p"})
@@ -230,7 +229,7 @@ class CardLedgerTests(unittest.TestCase):
         self.assertTrue(report["items"][0]["query_withheld"])
 
     def test_reuse_observation_identity_and_independent_trace_survives_removal(self):
-        original = "Error: offline\nreset local state\n4 tests passed"
+        original = "Error: offline\nreset local state\n4 tests passed\nTASK ACCEPTANCE: PASS"
         ref = self.source("first", original)
         card = experience.dispatch(self.db, "experience_distill", ref)
         duplicate = self.source("second", original)

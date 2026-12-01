@@ -3,17 +3,10 @@ import { watch } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, dirname } from 'node:path'
-import { createOperations } from './operations.mjs'
+import { retirement } from './capabilities.mjs'
+import { browserReads, createOperations } from './operations.mjs'
 import { createWorkerRuntime, defaultPython } from './core/runtime-worker.mjs'
 import { createZoteroLauncher } from './zotero-link.mjs'
-
-const uiActions = new Set([
-  'status', 'read', 'progress', 'sections', 'page', 'search', 'hybrid_search', 'discover',
-  'graph', 'graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence', 'paths', 'communities',
-  'paper_lineage', 'paper_relations', 'paper_matrix',
-  'compare', 'list_disagreements', 'read_disagreement',
-  'discussion_notes', 'experience_list', 'experience_resolve', 'ccfa_project', 'ccfa_claim', 'ccfa_exemplar', 'index_status', 'job_status',
-])
 
 function json(response, status, result) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -73,7 +66,7 @@ async function start({ dbPath, port, key, keyPath, fingerprint }) {
         chunks.push(chunk)
       }
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      if (!zoteroAction && !uiActions.has(input?.action)) return fail(400, 'Unknown browser action.')
+      if (!zoteroAction && !browserReads.has(input?.action)) return fail(400, retirement(input?.action)?.message || 'Unknown browser action.')
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(zoteroAction ? 18_000 : 90_000)])
       const value = zoteroAction ? await openZotero(input, signal) : await run('wiki_query', input, signal)
       json(res, 200, { ok: true, value })

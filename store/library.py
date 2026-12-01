@@ -1,4 +1,4 @@
-"""SQLite storage for source snapshots, grounded findings, and their graph."""
+"""SQLite storage for source snapshots and grounded, reviewed findings."""
 
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, nullcontext
@@ -77,7 +77,7 @@ _REVIEW_STATES = {"supported", "contradicted", "insufficient"}
 _REVIEW_PRIORITY = {"unreviewed": 1, "supported": 0, "insufficient": 2, "contradicted": 3}
 _ENTRY_VALUES = (*_LABELS, "condition", "interpretation", "evidence", "evidence_start", "evidence_page")
 _REVIEW_VALUES = ("review_status", "review_reason", "reviewer", "reviewed_at")
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 5
 
 
 class FileExcludedError(ValueError):
@@ -149,9 +149,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
         _migrate_base(conn)
     repair_label_index(conn)
-    pdf_ast.install(conn)
-    from . import ontology
-    ontology.install(conn)
+    if not (_has_table(conn,"source_sections") and _has_table(conn,"source_references")):
+        pdf_ast.install(conn)
+    from . import workspace
+    workspace.install(conn)
     conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
@@ -178,7 +179,6 @@ def _migrate_base(conn: sqlite3.Connection) -> None:
         conn.execute(f"ALTER TABLE entries ADD COLUMN {label}_key TEXT NOT NULL DEFAULT ''")
         conn.execute(f"UPDATE entries SET {label}_key=wiki_raw_label({label})")
         conn.execute(f"CREATE INDEX entries_by_{label} ON entries({label}_key,source_id,ordinal)")
-    keyword_index.install(conn)
 
 
 @contextmanager
@@ -200,6 +200,8 @@ def _connection(db: str, *, write: bool = False, create: bool = False) -> Iterat
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > _SCHEMA_VERSION:
             raise ValueError("This library requires a newer version of the research wiki plugin.")
+        if write and version in (1,2) and _has_table(conn, "sources"):
+            raise ValueError("This legacy master is read-only. Migrate to a separate v1 master before writing.")
         if write and version < _SCHEMA_VERSION and (create or _has_table(conn, "sources")):
             _enable_wal(conn)
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -270,10 +272,10 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
     digest = _digest(digest)
     if hashlib.sha256(content.encode("utf-8")).hexdigest() != digest:
         raise ValueError("digest does not match the UTF-8 content")
-    if kind == "trajectory":
+    if kind in ("trajectory", "note", "chat"):
         from . import trajectory
-        if trajectory.fold(content, 0, len(content))["outcome"] != "success":
-            raise ValueError("失败执行轨迹请留在原实验目录。经验库只接受有明确成功结果的执行轨迹。")
+        if kind == "trajectory" or trajectory.structured_log(content):
+            trajectory.accepted(content)
     ranges = revisions.page_ranges(page_ranges, len(content))
     if file_info is not None:
         if not isinstance(file_info, dict):
@@ -313,6 +315,8 @@ def put(db: str, source_id: str, kind: str, title: str, content: str, digest: st
                 raise ValueError("Use discussion_save to update a paper's linked discussion note.")
         changed = previous is None or previous["digest"] != digest
         if changed:
+            if previous:
+                revisions.archive(conn, source_id)
             revisions.preserve_publication(conn, source_id)
             conn.execute("""
                 INSERT INTO sources (source_id, kind, title, content, digest, status, updated_at)
@@ -499,6 +503,8 @@ def checkpoint(db: str, source_id: str, digest: str, offset: int, end: int, rece
         raise ValueError("notes must be a list of at most 50 messages")
     notes = [_text(note, "note")[:600] for note in notes]
     with _connection(db, write=True) as conn:
+        from . import task_lease
+        task_lease.guard_connection(conn,source_id,digest)
         content = _staged_content(conn, source_id, digest)
         if end > len(content) or end - offset > 120000 or receipt != revisions.receipt(source_id, digest, offset, end, content[offset:end]):
             raise ValueError("read receipt does not match this acknowledged range and source revision")
@@ -537,6 +543,8 @@ def finalize(db: str, source_id: str, digest: str, summary: str | None = None,
     """Atomically publish a complete revision, merging stored drafts if no overrides are supplied."""
     source_id, digest = _text(source_id, "source_id"), _digest(digest)
     with _connection(db, write=True) as conn:
+        from . import task_lease
+        task_lease.guard_connection(conn,source_id,digest)
         content = _staged_content(conn, source_id, digest)
         meta = _metadata(conn, source_id)
         drafts = _checkpoint_rows(conn, source_id, digest, drafts=True)
@@ -571,6 +579,7 @@ def finalize(db: str, source_id: str, digest: str, summary: str | None = None,
             review = (entry[field] for field in _REVIEW_VALUES) if "review_status" in entry else ("unreviewed", "", "", None)
             rows.append((source_id, index, *values, entry["evidence_page"] is not None, *review,
                          _label_key(entry["problem"]), _label_key(entry["method"])))
+        revisions.archive_prior(conn, source_id)
         conn.execute("DELETE FROM entries WHERE source_id = ?", (source_id,))
         conn.executemany("""
             INSERT INTO entries (source_id, ordinal, problem, method, claim, gap, condition, interpretation,
@@ -652,12 +661,20 @@ def get_source_metadata(db: str, source_id: str) -> dict | None:
 def _discussion_rows(conn, paper_id: str, paper_digest: str, limit: int, offset: int) -> list[dict]:
     if not _has_table(conn, "paper_discussions"):
         return []
-    return [{**dict(row), "paper_changed": bool(row["paper_changed"])} for row in conn.execute("""
+    return [{**dict(row), "paper_changed": bool(row["paper_changed"]), "note_revision":str(row["updated_at"]),
+             "evidence": _note_refs(conn,row["source_id"],row["digest"])} for row in conn.execute("""
         SELECT s.source_id, s.title, s.digest, s.updated_at, substr(s.content, 1, 160) AS preview, d.paper_digest,
             d.paper_digest != ? AS paper_changed
         FROM paper_discussions d JOIN sources s ON s.source_id = d.note_id
         WHERE d.paper_id = ? ORDER BY s.updated_at DESC, s.source_id LIMIT ? OFFSET ?
     """, (paper_digest, paper_id, limit, offset))]
+
+
+def _note_refs(conn,note_id,digest):
+    if not _has_table(conn,"workspace_note_evidence"):
+        return []
+    row = conn.execute("SELECT refs FROM workspace_note_evidence WHERE note_id=? AND note_digest=?", (note_id,digest)).fetchone()
+    return json.loads(row[0]) if row else []
 
 
 def discussion_notes(db: str, paper_id: str, limit: int = 20, offset: int = 0) -> dict:
@@ -674,7 +691,8 @@ def discussion_notes(db: str, paper_id: str, limit: int = 20, offset: int = 0) -
 
 
 def discussion_save(db: str, paper_id: str, paper_digest: str, content: str,
-                    source_id: str | None = None, expected_digest: str | None = None) -> dict:
+                    source_id: str | None = None, expected_digest: str | None = None,
+                    evidence_refs: list | None = None, expected_revision: str | None = None) -> dict:
     """Save selected takeaways as a note linked to the paper revision the user discussed."""
     paper_id = _text(paper_id, "paper_id")
     paper_digest = _digest(paper_digest)
@@ -702,10 +720,29 @@ def discussion_save(db: str, paper_id: str, paper_digest: str, content: str,
         if previous and (not relation or relation["paper_id"] != paper_id):
             raise ValueError("This note source_id is not linked to the selected paper.")
         pinned_digest = relation["paper_digest"] if relation else paper_digest
-        if previous and previous["digest"] == content_digest:
-            return {**previous, "paper_id": paper_id, "paper_digest": pinned_digest, "changed": False}
+        old_refs = _note_refs(conn,source_id,previous["digest"]) if previous else []
+        refs = old_refs
+        if evidence_refs is not None:
+            from . import grounding
+            if not isinstance(evidence_refs,list) or len(evidence_refs)>64:
+                raise ValueError("Supply at most 64 original paper citations")
+            if evidence_refs and pinned_digest != paper_digest:
+                raise ValueError("Create a new discussion note for citations from the newer paper revision")
+            refs = []
+            for r in evidence_refs:
+                if not isinstance(r,dict) or r.get("source_id",paper_id)!=paper_id or r.get("digest",pinned_digest)!=pinned_digest:
+                    raise ValueError("Discussion citations must belong to the selected paper revision")
+                anchor=grounding.anchor(conn,{**r,"source_id":paper_id,"digest":pinned_digest})
+                if r.get("quote",anchor["quote"])!=anchor["quote"]:
+                    raise ValueError("Discussion quote does not match the paper")
+                refs.append(anchor)
+        if previous and previous["digest"] == content_digest and refs==old_refs:
+            return {**previous, "paper_id": paper_id, "paper_digest": pinned_digest, "changed": False,
+                    "note_revision":str(previous["updated_at"]),"evidence":refs}
         if editing:
             _check_expected_digest(previous, expected_digest)
+            if (expected_revision is not None or refs!=old_refs) and str(expected_revision)!=str(previous["updated_at"]):
+                raise ValueError("Discussion note changed; reload its note_revision before editing its citations")
         elif previous:
             raise ValueError("This discussion note was edited. Read it before applying another change.")
         title = f"{paper['title']} · 讨论要点"
@@ -715,10 +752,16 @@ def discussion_save(db: str, paper_id: str, paper_digest: str, content: str,
             ON CONFLICT(note_id) DO NOTHING
         """, (source_id, paper_id, pinned_digest))
         conn.execute("UPDATE sources SET status = 'ready', updated_at = ? WHERE source_id = ?",
-                     (time.time_ns(), source_id))
+                     (max(time.time_ns(),previous["updated_at"]+1 if previous else 0), source_id))
         conn.execute("DELETE FROM prior_publications WHERE source_id = ?", (source_id,))
+        if refs or old_refs:
+            conn.execute("""INSERT INTO workspace_note_evidence VALUES(?,?,?)
+                ON CONFLICT(note_id,note_digest) DO UPDATE SET refs=excluded.refs""",
+                (source_id,content_digest,json.dumps(refs,ensure_ascii=False)))
         keyword_index.update_summary(conn, source_id)
-        return {**_metadata(conn, source_id), "paper_id": paper_id, "paper_digest": pinned_digest, "changed": True}
+        meta=_metadata(conn,source_id)
+        return {**meta, "paper_id": paper_id, "paper_digest": pinned_digest, "changed": True,
+                "note_revision":str(meta["updated_at"]),"evidence":refs}
 
 
 def status(db: str, limit: int = 50, offset: int = 0, kind: str | None = None,
@@ -788,13 +831,22 @@ def read_source(db: str, source_id: str, offset: int = 0, limit: int = 3600,
         if meta is None:
             return None
         snapshot = "current" if digest in (None, meta["digest"]) else "published"
+        historical_pages = None
         if snapshot == "published" and meta["published_digest"] != digest:
-            raise ValueError("requested source revision is no longer available")
-        table = "sources" if snapshot == "current" else revisions.publication_table(conn, with_content=True)
+            if not _has_table(conn, "workspace_revisions"):
+                raise ValueError("requested source revision is no longer available")
+            historical = conn.execute("SELECT pages FROM workspace_revisions WHERE source_id=? AND digest=?",
+                                      (source_id, digest)).fetchone()
+            if historical is None:
+                raise ValueError("requested source revision is no longer available")
+            snapshot, historical_pages = "historical", json.loads(historical["pages"])
+        tables = {"current": "sources", "published": revisions.publication_table(conn, with_content=True),
+                  "historical": "(SELECT source_id,kind,title,digest,content,'historical' AS status FROM workspace_revisions)"}
+        table = tables[snapshot]
         row = conn.execute(f"""
             SELECT {_SOURCE}, s.status, length(s.content) AS total_length, substr(s.content, ?, ?) AS content
-            FROM {table} AS s WHERE s.source_id = ?
-        """, (offset + 1, limit, source_id)).fetchone()
+            FROM {table} AS s WHERE s.source_id = ? AND s.digest = ?
+        """, (offset + 1, limit, source_id, digest or meta["digest"])).fetchone()
         if not row:
             return None
         if offset > row["total_length"]:
@@ -806,9 +858,25 @@ def read_source(db: str, source_id: str, offset: int = 0, limit: int = 3600,
                 content = content[:boundary + 1]
         end = offset + len(content)
         pages = [{"page": page, "start": start, "end": stop}
-                 for page, start, stop in _ranges(conn, source_id, row["digest"]) if start < end and stop > offset]
+                 for page, start, stop in (historical_pages if historical_pages is not None else _ranges(conn, source_id, row["digest"])) if start < end and stop > offset]
         receipt = revisions.receipt(source_id, row["digest"], offset, end, content) if snapshot == "current" and end > offset else None
+        origin = None
+        if row["kind"]=="note" and _has_table(conn,"paper_discussions"):
+            link=conn.execute("""SELECT d.paper_id,d.paper_digest,s.digest AS current_digest FROM paper_discussions d
+                                 JOIN sources s ON s.source_id=d.paper_id WHERE d.note_id=?""",(source_id,)).fetchone()
+            if link:
+                available = link["current_digest"]==link["paper_digest"] or conn.execute(
+                    "SELECT 1 FROM prior_publications WHERE source_id=? AND digest=?",(link["paper_id"],link["paper_digest"])).fetchone()
+                if not available and _has_table(conn,"workspace_revisions"):
+                    available = conn.execute("SELECT 1 FROM workspace_revisions WHERE source_id=? AND digest=?",
+                        (link["paper_id"],link["paper_digest"])).fetchone()
+                origin={"paper_id":link["paper_id"],"paper_digest":link["paper_digest"],
+                        "available":bool(available),
+                        "paper_changed":link["current_digest"]!=link["paper_digest"],
+                        "evidence":_note_refs(conn,source_id,row["digest"])}
         return {**meta, **dict(row), "content": content, "snapshot": snapshot, "offset": offset, "end_offset": end,
+                **({"discussion_origin":origin,"note_revision":str(meta["updated_at"])} if origin else {}),
+                "evidence_receipt": revisions.receipt(source_id, row["digest"], offset, end, content) if end > offset else None,
                 "receipt": receipt, "page_ranges": pages,
                 "next_offset": end if end < row["total_length"] else None}
 
@@ -984,69 +1052,7 @@ def compare(db: str, problem: str, method: str = "", limit: int = 24, papers_onl
 
 
 def graph(db: str, query: str = "", limit: int = 100, overview: bool = False) -> dict:
-    """Return up to limit ready findings with their source, evidence, and shared labels."""
-    query = _text(query, "query", allow_empty=True).strip()
-    limit = _integer(limit, "limit", 1, 1000)
-    if overview and not query:
-        from .graph_overview import overview as graph_overview
-        return graph_overview(db)
-    result = {"nodes": [], "edges": [], "truncated": False}
-    with _connection(db) as conn:
-        if not conn:
-            return result
-        from . import knowledge
-        labels = knowledge.label_resolver(conn)
-        conn.create_function("wiki_display", 2, labels.display, deterministic=True)
-        conn.create_function("wiki_rank", -1, _ranker(query, keywords=False), deterministic=True)
-        rows = conn.execute(f"""
-            SELECT {_PUBLISHED}, e.ordinal, e.problem, e.method, e.gap, e.claim, e.condition,
-                e.evidence_start, {_entry_annotations(conn)}, substr(e.evidence, 1, ?) AS evidence,
-                length(e.evidence) AS evidence_length,
-                wiki_rank(e.problem, e.method, e.gap, e.claim, s.title,
-                          wiki_display('problem', e.problem), wiki_display('method', e.method)) AS score
-            FROM entries AS e JOIN {_published_sources(conn)} AS s ON e.source_id = s.source_id
-            WHERE (? = '' OR score > 0)
-            ORDER BY score DESC, s.updated_at DESC, s.source_id, e.ordinal LIMIT ?
-        """, (_GRAPH_EVIDENCE_LIMIT, query, limit + 1)).fetchall()
-        result["truncated"] = len(rows) > limit
-
-        nodes = {}
-        for row in rows[:limit]:
-            source = f"source:{row['source_id']}"
-            nodes.setdefault(source, {"id": source, "type": "source", "label": row["title"],
-                                      "source_id": row["source_id"], "kind": row["kind"], "digest": row["digest"],
-                                      "current_digest": row["current_digest"], "pending_update": bool(row["pending_update"])})
-            entry = f"entry:{row['source_id']}:{row['digest']}:{row['ordinal']}"
-            nodes[entry] = {
-                "id": entry,
-                "type": "entry",
-                "label": f"第 {row['ordinal'] + 1} 条证据",
-                "source_id": row["source_id"],
-                "digest": row["digest"],
-                "ordinal": row["ordinal"],
-                "condition": row["condition"],
-                "evidence": row["evidence"],
-                "evidence_start": row["evidence_start"],
-                "evidence_page": row["evidence_page"],
-                "evidence_page_verified": bool(row["evidence_page_verified"]),
-                "evidence_length": row["evidence_length"],
-                "evidence_truncated": row["evidence_length"] > len(row["evidence"]),
-                "pending_update": bool(row["pending_update"]),
-                **{field: row[field] for field in _REVIEW_VALUES},
-            }
-            result["edges"].append({"source": source, "target": entry, "type": "has_entry", "support_count": 1})
-            for label_type in _LABELS:
-                label = row[label_type]
-                key = labels.key(label_type, label)
-                if not key:
-                    continue
-                label_id = hashlib.sha256(key.encode("utf-8")).hexdigest()
-                target = f"{label_type}:{label_id}"
-                nodes.setdefault(target, {"id": target, "type": label_type, "label": labels.display(label_type, label)})
-                result["edges"].append({"source": entry, "target": target, "type": _RELATIONS[label_type],
-                                        "support_count": 1})
-        result["nodes"] = list(nodes.values())
-        return knowledge.attach_disagreements(conn, result, graph=True)
+    raise ValueError("Graph browsing has been retired. Use evidence search or a project comparison.")
 
 
 def _wiki_rows(conn: sqlite3.Connection, labels, page_type: str, name: str, limit: int, offset: int) -> list[sqlite3.Row]:

@@ -39,8 +39,9 @@ test('standalone view survives its caller, shares the selected library and serve
   for (const file of ['local-browser.mjs', 'browser-daemon.mjs', 'operations.mjs']) {
     await cp(join(ports, file), join(plugin, file))
   }
+  await cp(join(dirname(ports), 'capabilities.mjs'), join(plugin,'capabilities.mjs'))
   await cp(join(dirname(ports), 'zotero-link.mjs'), join(plugin, 'zotero-link.mjs'))
-  for (const file of ['runtime-worker.mjs', 'worker.py', 'store']) {
+  for (const file of ['runtime-worker.mjs', 'background-index.mjs', 'worker.py', 'store']) {
     await cp(join(dirname(ports), file), join(plugin, 'core', file), { recursive: true })
   }
   await writeFile(join(plugin, 'browser.html'), '<!doctype html><title>Fixture viewer</title>')
@@ -67,7 +68,7 @@ test('standalone view survives its caller, shares the selected library and serve
   const status = await (await post({ action: 'status' })).json()
   assert.equal(status.value.counts.pending, 1)
   const tasks = await (await post({ action: 'job_status' })).json()
-  assert.deepEqual(tasks.value.disagreement_scan, { total: 0, remaining: 0 })
+  assert.equal((await (await post({action:'capabilities'})).json()).value.version, '1.0.0')
   assert.equal(tasks.value.pending, 1)
   assert.equal((await (await post({ action: 'read', args: { source_id: 'fixture' } })).json()).value.content, 'Shared source text')
   for (const change of [{ Origin: 'https://other.example' }, { 'Sec-Fetch-Site': 'cross-site' },

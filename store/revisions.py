@@ -83,6 +83,35 @@ def preserve_publication(conn, source_id):
     """, (source_id,))
 
 
+def archive(conn, source_id):
+    """Keep immutable original text and page offsets before its replacement."""
+    row = conn.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    if row:
+        _archive_row(conn, row)
+    archive_prior(conn, source_id)
+
+
+def archive_prior(conn, source_id):
+    row = conn.execute("SELECT * FROM prior_publications WHERE source_id=?", (source_id,)).fetchone()
+    if row:
+        _archive_row(conn, row)
+
+
+def _archive_row(conn, row):
+    ident = (row["source_id"], row["digest"])
+    ranges = [list(r) for r in conn.execute(
+        "SELECT page,start,end FROM source_pages WHERE source_id=? AND digest=? ORDER BY page", ident)]
+    conn.execute("""INSERT INTO workspace_revisions(source_id,digest,kind,title,content,pages)
+        VALUES (?,?,?,?,?,?) ON CONFLICT(source_id,digest) DO NOTHING""",
+        (*ident, row["kind"], row["title"], row["content"], json.dumps(ranges)))
+    published = conn.execute(f"SELECT digest FROM {publication_table(conn)} WHERE source_id=?", ident[:1]).fetchone()
+    if published and published[0] == ident[1]:
+        for entry in conn.execute("SELECT * FROM entries WHERE source_id=? ORDER BY ordinal", ident[:1]):
+            conn.execute("""INSERT INTO workspace_revision_entries(source_id,digest,ordinal,data)
+                VALUES(?,?,?,?) ON CONFLICT(source_id,digest,ordinal) DO UPDATE SET data=excluded.data""",
+                (*ident, entry["ordinal"], json.dumps(dict(entry), ensure_ascii=False)))
+
+
 def page_ranges(value, content_length):
     if value is None:
         return None

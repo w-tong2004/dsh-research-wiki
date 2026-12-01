@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createBackgroundIndex } from './background-index.mjs'
 
 const defaultScript = fileURLToPath(new URL('./worker.py', import.meta.url))
 const maxFrameBytes = 16 * 1024 * 1024
@@ -14,24 +15,48 @@ export function defaultPython() {
   return candidates.find(path => existsSync(path)) ?? (process.platform === 'win32' ? 'python' : 'python3')
 }
 
-const readActions = new Set(['read', 'progress', 'status', 'page', 'discussion_notes', 'graph', 'compare', 'search',
-  'graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence',
-  'paper_lineage', 'paper_relations', 'paper_matrix',
-  'batch_overview', 'batch_targets', 'job_status', 'index_status', 'disagreement_overview', 'scan_next',
-  'list_aliases', 'list_disagreements', 'read_disagreement', 'sections',
-  'vocabulary', 'ontology_suggest', 'prepare_candidates'])
+const readActions = new Set([
+  'capabilities', 'read', 'progress', 'status', 'page', 'discussion_notes', 'compare',
+  'search_v1', 'search', 'discover', 'hybrid_search', 'paper_relations', 'sections',
+  'batch_overview', 'batch_targets', 'job_status', 'index_status', 'list_aliases',
+  'list_disagreements', 'read_disagreement', 'vocabulary', 'prepare_candidates',
+  'experience_list', 'experience_resolve', 'experience_export', 'source_export', 'archive_list', 'archive_export',
+  'project_materials', 'project_compare', 'project_export', 'task_status',
+])
 
 export function createWorkerRuntime(options) {
   const readerCount = Math.max(2, options?.readers ?? 2)
   const writer = createLane(options)
   const readers = Array.from({ length: readerCount }, () => createLane(options))
+  const indexer = createLane(options)
+  const leases = createLane(options)
+  function dispatch(action, args, signal) {
+    if (action === 'index_task_batch') return indexer.run(action,args,signal)
+    if (action.startsWith('task_') || ['extraction_claim','extraction_renew','extraction_finish'].includes(action)) {
+      return leases.run(action,args,signal)
+    }
+    const lane = readActions.has(action) && !args?.output_path
+      ? readers.reduce((a,b) => a.load() <= b.load() ? a : b) : writer
+    return lane.run(action,args,signal)
+  }
+  const background = createBackgroundIndex(dispatch)
   return {
-    run(action, args, signal) {
-      const lane = readActions.has(action) && !args?.output_path
-        ? readers.reduce((a, b) => a.load() <= b.load() ? a : b) : writer
-      return lane.run(action, args, signal)
+    async run(action, args, signal) {
+      if (action === 'build_index' || action === 'index_batch') return background.batch(args,signal)
+      const result = await dispatch(action,args,signal)
+      // Registration is already committed. A scheduling diagnostic must never turn
+      // a successful user write into an ambiguous failed write that would be replayed.
+      try { await background.after(action,args,result) } catch (error) {
+        if (result && typeof result === 'object' && !Array.isArray(result)) {
+          result.index_schedule_warning = String(error.message || error)
+        }
+      }
+      return result
     },
-    dispose() { return Promise.all([writer, ...readers].map(lane => lane.dispose())) },
+    async dispose() {
+      await background.dispose()
+      await Promise.all([writer,indexer,leases,...readers].map(lane => lane.dispose()))
+    },
   }
 }
 

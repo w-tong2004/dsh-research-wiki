@@ -13,15 +13,15 @@ import worker
 @unittest.skipUnless(os.environ.get("DSH_WIKI_TEST_EMBEDDINGS") == "1", "requires the prepared local embedding runtime")
 class MultilingualPaperDiscovery(unittest.TestCase):
     def test_long_cjk_passages_cover_original_text_without_tokenizer_truncation(self):
-        from store import embedding, library, semantic
+        from store import embedding, search_index, semantic
         encoder = embedding.get_encoder()
         body = "漢！" * 950
         with TemporaryDirectory() as folder:
             db = str(Path(folder) / "cjk.sqlite3")
             worker.import_source(db, {"source_id": "cjk", "kind": "paper", "content": body})
             self.assertTrue(semantic.build_index(db, encoder=encoder)["complete"])
-            with library._connection(db) as conn:
-                spans = conn.execute("SELECT start_offset,end_offset FROM bge_chunks WHERE level=2 ORDER BY start_offset").fetchall()
+            with search_index.connection(db) as conn:
+                spans = conn.execute("SELECT start,end FROM chunks WHERE target='passage' ORDER BY start").fetchall()
             self.assertGreater(len(spans), 1)
             end = 0
             for i, (start, stop) in enumerate(spans):
@@ -66,6 +66,8 @@ class MultilingualPaperDiscovery(unittest.TestCase):
             for sid, (title, content) in papers.items():
                 run("import", source_id=sid, kind="paper", title=title, content=content)
             run("import", source_id="chat", kind="chat", content=questions["robot"])
+            while not run("build_index")["complete"]:
+                pass
             for expected, query in questions.items():
                 with self.subTest(expected=expected):
                     exact = run("search", query=query, include_raw=True)

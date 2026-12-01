@@ -1,10 +1,11 @@
+import { readCapabilities, writeCapabilities, capabilityReport, retirement, publicTaskStatus } from './capabilities.mjs'
 import { createMnemonBridge } from './mnemon-bridge.mjs'
 import { defaultPython, createWorkerRuntime } from './runtime-worker.mjs'
 import { randomUUID } from 'node:crypto'
 import { lstat, realpath, open, link, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import { processSource, analyzePaper, analyzeProblem } from './processor.mjs'
+import { processSource } from './processor.mjs'
 import { createJobs } from './jobs.mjs'
 import { createZoteroLauncher } from './zotero-link.mjs'
 
@@ -32,7 +33,6 @@ const ordinal = integer('Zero-based published evidence ordinal.', 0)
 const digest = text('Exact source revision digest.')
 const limit = integer('Positive result limit. Omit for the default.')
 const query = text('Keywords, research problem, method, or other topic to look up.')
-const graphArgs = { query, limit, overview: flag('Return the compact overview of published sources and evidence links.') }
 const kind = { type: 'string', enum: ['paper', 'chat', 'note', 'trajectory', 'exemplar'] }
 const entry = object({
   problem: text('Research problem or question addressed by this item.'),
@@ -50,7 +50,7 @@ const extractNewSources = 'Set extract=false to register without model calls. Co
 const extractionOptions = {
   extract: flag('Process pending passages during this call (default true).'),
   verify: flag('Check file bytes even if the filesystem reports no change.'),
-  analyze_on_publish: flag('Automatically check the published paper for cross-paper disagreements (default true).'),
+  analyze_on_publish: flag('Deprecated. Compare selected sources in a project.'),
 }
 const labelType = choice('problem', 'method')
 const refs = object({ source_id: sourceId, digest, ordinal, direction: choice('positive', 'negative', 'neutral', 'unclear') }, ['source_id', 'digest', 'ordinal'])
@@ -88,7 +88,7 @@ const tools = {
     args: object({ source_id: sourceId, digest, offset, limit, natural: flag('Prefer a sentence/paragraph boundary.') }, ['source_id']),
   },
   process: {
-    description: 'Resume extraction and evidence assessment for one source. After publication, check the new paper for cross-paper disagreements. Set analyze_on_publish=false to skip that check.',
+    description: 'Resume extraction and evidence assessment for one source. Compare published material on demand within a project.',
     args: object({ source_id: sourceId, max_chunks: integer('Passages per call, 1–8 (default 3).'), analyze_on_publish: extractionOptions.analyze_on_publish }, ['source_id']),
     mutates: true, timeoutMs: 600_000,
   },
@@ -124,37 +124,17 @@ const tools = {
     args: object({ query, limit, include_raw: flag('Also search for this exact text in saved source snapshots. Raw hits are not reviewed findings.') }, ['query']),
   },
   discover: {
-    description: 'Find papers already imported into the local wiki by describing a research need in natural language, including Chinese questions about English papers. Returns ranked papers, matching passages, source revisions, and index coverage. Report keyword fallback or partial coverage. Use search for exact terms; discovery scores represent relevance only.',
+    description: 'Compatibility entry for local paper search. Prefer search_v1.',
     args: object({
       query: text('Describe the research problem or the kind of papers you need.'),
       limit: integer('Number of distinct papers to return, 1–50 (default 12).'),
-      build: flag('Allow indexing the next batch of local passages (default true in a writable session).'),
+      build: flag('Ignored legacy flag. Searches are read-only.'),
     }, ['query']),
     timeoutMs: 240_000,
   },
-  graph: {
-    description: 'View typed wiki connections among source, research problem, method, and findings. Shared graph connections are associations. Only provide an output_path if the user requests an HTML export.',
-    args: object({
-      ...graphArgs,
-      output_path: text('Optional absolute path to a new .html file. Parent directory must exist.'),
-    }),
-  },
-  graph_hierarchy: {
-    description: 'Browse domains, communities and ungrouped graph nodes.',
-    args: object({ limit, offset }),
-  },
-  graph_neighbors: {
-    description: 'Expand the one- or two-hop neighborhood of a stable node or wiki page.',
-    args: object({ node_id: text('Stable graph node ID.'), node_type: choice('source','problem','method','gap','claim'),
-      name: text('Source ID or concept label.'), depth: integer('One or two hops.'), limit, offset }),
-  },
-  graph_edge_evidence: {
-    description: 'Read exact, revision-pinned evidence supporting a graph relation.',
-    args: object({ edge_id: text('Stable relation ID from a graph view.'), limit, offset }, ['edge_id']),
-  },
   remove: {
     description: 'Remove a wiki source and its extracted entries when the user requests it. The original file remains on disk. Harness asks the user for one-time approval before deletion.',
-    args: object({ source_id: sourceId, expected_digest: digest }, ['source_id']),
+    args: object({ source_id: sourceId, expected_digest: digest }, ['source_id','expected_digest']),
     mutates: true,
   },
   status: {
@@ -172,18 +152,8 @@ const tools = {
     mutates: true,
   },
   alias: {
-    description: 'List aliases, explicitly map two names for the same problem or method, or undo a mapping. Use add only when equivalence is established. Existing topic pages, comparisons and graph share this mapping.',
+    description: 'List aliases, explicitly map two names for the same problem or method, or undo a mapping. Use add only when equivalence is established. The local terminology list retains these mappings.',
     args: object({ operation: choice('list','add','remove'), label_type: labelType, alias: text('Alternate spelling or translation.'), canonical: text('Preferred label.'), limit, offset }, ['operation']),
-  },
-  analyze: {
-    description: 'Use the active model to compare paper evidence for a problem and store warranted disagreements with their conditions and citations. An empty result means no candidate in the examined sample.',
-    args: object({ problem: text('Research problem.'), method: text('Optional method filter.'), limit: integer('Maximum evidence entries to assess, 1–40 (default 16).') }, ['problem']),
-    mutates: true, timeoutMs: 240_000,
-  },
-  scan_disagreements: {
-    description: 'Start or resume a background scan of published local papers for disagreements across differently worded topics. The current writable session is used to review grounded result pairs. Check the Tasks panel for progress.',
-    args: object({}),
-    mutates: true,
   },
   disagreement: {
     description: 'List, read or explicitly save a persistent disagreement. Supply evidence references from compare. Revising a record needs its id. Stale records must be reassessed. Document each experimental condition before classifying results as comparable and opposite.',
@@ -203,9 +173,10 @@ const tools = {
   },
 }
 
+for (const a of ['checkpoint','finalize','commit']) tools[a].args.properties.lease_token = text('Token for the claimed extraction revision.')
 const legacyActions = new Set(Object.keys(tools))
 const strings = { type: 'array', items: text('Text') }
-const evidenceRef = object({ source_id: sourceId, digest, ordinal, start: offset, end: offset }, ['source_id', 'digest'])
+const evidenceRef = object({ source_id: sourceId, digest, ordinal, start: offset, end: offset, receipt: digest, relation:choice('supports','limits','contradicts') }, ['source_id', 'digest'])
 const calculation = object({
   baseline: { type:'number' }, value: { type:'number' }, reported: { type:'number' },
   mode: choice('difference','percentage_points','relative_percent'), direction: choice('higher','lower'), scale: choice('fraction','percent'),
@@ -220,40 +191,28 @@ const inputs = (description, properties = {}, required = [], mutates = false) =>
 Object.assign(tools, {
   discussion_notes: inputs('List discussion takeaways linked to a selected paper. Read a returned note to include it in the conversation.',
     { paper_id: sourceId, limit, offset }, ['paper_id']),
-  paper_lineage: inputs('Read the paper-only local citation backbone, or focus on a paper or research project.',
-    { query, source_id: sourceId, project_id: text('Research project ID.'), limit }),
   paper_relations: inputs('Read direct upstream citations, downstream papers, and recorded comparisons for one paper.',
     { source_id: sourceId, limit, offset }, ['source_id']),
-  paper_matrix: inputs('Browse papers by readable theme, benchmark, and reported condition; entries link to their original evidence.',
-    { query, theme: text('Theme returned by the survey matrix.'), benchmark: text('Benchmark returned by the survey matrix.'),
-      condition: text('Reported experimental condition to match.'), project_id: text('Research project ID.'), limit, offset }),
   discussion_save: inputs('Save only the takeaways the user explicitly selected from their discussion of one paper. Separate verified paper evidence, discussion judgments, and open questions. Read the paper for its current digest. To edit a linked note, pass its source_id and expected_digest.',
-    { paper_id: sourceId, paper_digest: digest, content: text('Only the selected takeaways, at most 6000 characters. Keep failed execution logs outside the library.'), source_id: sourceId, expected_digest: digest },
+    { paper_id: sourceId, paper_digest: digest, content: text('Only the selected takeaways, at most 6000 characters. Keep failed execution logs outside the library.'), source_id: sourceId, expected_digest: digest, expected_revision:id,
+      evidence_refs:array(object({source_id:sourceId,digest,start:offset,end:offset,quote:note,page:integer('Page'),receipt:digest},['start','end'])) },
     ['paper_id', 'paper_digest', 'content'], true),
   hybrid_search: inputs('Search sources, evidence and cards locally. Reports active retrieval channels.', { query, limit }, ['query']),
   sections: inputs('Read a revision’s section tree and page offsets.', { source_id: sourceId, digest }, ['source_id']),
-  paths: inputs('Trace evidence paths from matching graph nodes.', { query, limit }, ['query']),
-  communities: inputs('Browse concept communities, or page through the selected group’s members.', { label_type: labelType, community: note, limit, offset }),
-  ontology_suggest: inputs('Find candidate canonical terms for a label.', { label_type: labelType, label: note, limit }, ['label_type','label']),
-  ontology_rebuild: inputs('Group related terms for review.', { label_type: labelType, limit }, [], true),
-  ontology_align: inputs('Record a reviewed term relationship.', { label_type: labelType, label: note, canonical: note,
-    decision: choice('auto', 'equivalent', 'subtopic_of', 'distinct') }, ['label_type','label'], true),
-  compile_wiki: inputs('Compile local linked Markdown pages beside the library.', {}, [], true),
-  wiki_lint: inputs('Check evidence links and missing pages.', { limit }),
-  experience_list: inputs('List or search experience cards.', { query, limit }),
+  experience_list: inputs('List or search experience cards.', { query, limit,include_inactive:flag('Include deactivated cards for maintenance.') }),
   experience_resolve: inputs('Open the summary, procedure or original evidence for a card.',
     { uri: text('wiki://skill/… or wiki://lesson/…'), level: choice('L0','L1','L2') }, ['uri']),
   experience_distill: inputs('Derive an experience card from a selected local record.',
     { source_id: sourceId, digest, start: offset, end: offset, title: note, trigger: note, steps: strings,
       outcome: choice('success','failure'), supersedes: id }, ['source_id'], true),
   experience_feedback: inputs('Record an observed outcome with its original source offsets.',
-    { exp_id: id, event_id: id, outcome: choice('success','failure'), source_id: sourceId, digest, start: offset, end: offset },
-    ['exp_id','event_id','outcome','source_id','digest','start','end'], true),
+    { exp_id: id, event_id: id, outcome: choice('success','failure'), source_id: sourceId, digest, start: offset, end: offset,external_run_id:id,reason:note },
+    ['exp_id','event_id','outcome'], true),
   ccfa_sync: inputs('Export the project status, or import provided YAML and task state.', { project_id: id, ccfa_yaml: note, task_state: note, revision: note }, ['project_id']),
   ccfa_project: inputs('List projects, or save a project and its public search terms.', { project_id: id, title: note,
     public_terms: strings, private_terms: strings, yaml_text: note, revision: note }),
   ccfa_claim: inputs('List project claims, or record a claim and its evidence.',
-    { project_id: id, claim_id: id, text: note, state: choice('proposed','executed','verified'), section_target: note, refs: array(evidenceRef) }, ['project_id']),
+    { project_id: id, claim_id: id, text: note, state: choice('proposed','executed','verified'), section_target: note, refs: array(evidenceRef), revision:note }, ['project_id']),
   ccfa_audit: inputs('Check a draft’s citation keys, evidence and explicitly specified calculations.',
     { text: note, bibtex: note, results: note, citations: freeObject, calculations: array(calculation) }, ['text']),
   ccfa_exemplar: inputs('List writing exemplars or derive one from a source.', { source_id: sourceId, digest, venue: note, story_pattern: note, moves: array(object({ move: note, start: offset, end: offset }, ['move','start','end'])), reusable_techniques: note, do_not_copy_boundary: note, query, limit }),
@@ -265,29 +224,32 @@ Object.assign(tools, {
   ccfa_packet: inputs('Collect project claims and evidence into a writing packet. Optionally export to a new JSON file.',
     { project_id: id, problem: note, output_path: text('Absolute path to a new JSON file.') }, ['project_id']),
   job_status: inputs('Review batch job status.'),
-  job_start: inputs('Run or resume a local library task.', { operation: choice('index','extract','retry','scan') }, ['operation'], true),
+  job_start: inputs('Run or resume a local library task.', { operation: choice('index','extract','retry') }, ['operation'], true),
   job_pause: inputs('Pause the current batch at a checkpoint.', {}, [], true),
 })
 
-const groups = {
-  wiki_query: ['hybrid_search','search','discover','read','sections','progress','status','page','discussion_notes','paper_lineage','paper_relations','paper_matrix','graph','graph_hierarchy','graph_neighbors','graph_edge_evidence','paths','communities','compare','disagreement','ontology_suggest','experience_list','experience_resolve'],
-  wiki_ingest: ['import','discussion_save','sync','process','experience_distill','checkpoint','finalize','commit'],
-  wiki_curate: ['review','alias','analyze','ontology_align','ontology_rebuild','compile_wiki','wiki_lint','experience_feedback','remove'],
-  wiki_ccfa: ['ccfa_project','ccfa_sync','ccfa_claim','ccfa_audit','ccfa_exemplar','ccfa_novelty','ccfa_monitor','ccfa_gap','ccfa_packet'],
-  wiki_jobs: ['job_status','job_start','job_pause','scan_disagreements'],
+for (const [key, definition] of Object.entries({ ...readCapabilities, ...writeCapabilities })) {
+  tools[key] = { description: definition.description, args: definition.schema, mutates: key in writeCapabilities }
 }
-
-const browserViews = new Map([
-  ...['graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence', 'hybrid_search', 'paths', 'communities', 'sections', 'discussion_notes', 'paper_lineage', 'paper_relations', 'paper_matrix', 'wiki_lint', 'experience_list', 'experience_resolve'].map(k => [k, tools[k].args]),
-  ['ccfa_project', object({})], ['ccfa_claim', object({ project_id: id }, ['project_id'])],
-  ['ccfa_exemplar', object({ query, limit })],
-  ['status', tools.status.args], ['page', tools.page.args], ['progress', tools.progress.args],
-  ['discover', tools.discover.args], ['read', tools.read.args],
-  ['search', object({ ...tools.search.args.properties, include_titles: flag('Include exact paper title matches.') }, ['query'])],
-  ['compare', tools.compare.args], ['graph', object(graphArgs)],
-  ['list_disagreements', object({ query, limit, offset })],
-  ['read_disagreement', object({ disagreement_id: text('Disagreement ID.') }, ['disagreement_id'])],
-])
+for (const [action,replacement] of Object.entries(capabilityReport.retired)) {
+  tools[action] = {description:'Retired in 1.0. Use '+replacement+'.',args:freeObject}
+  legacyActions.add(action)
+}
+const groups = {
+  wiki_query: [...Object.keys(readCapabilities), 'search','hybrid_search','discover','read','sections','progress','status','page','discussion_notes','experience_list','experience_resolve','disagreement','ccfa_project','ccfa_claim'],
+  wiki_ingest: ['extraction_claim','extraction_renew','extraction_finish','import','discussion_save','sync','process','experience_distill','checkpoint','finalize','commit'],
+  wiki_curate: ['review','alias','experience_update','experience_distill','experience_feedback','remove'],
+  wiki_ccfa: ['ccfa_project','ccfa_claim','project_link','ccfa_sync','ccfa_audit','ccfa_exemplar','ccfa_packet'],
+  wiki_jobs: ['job_status','job_start','job_pause','build_index','rollback_index'],
+}
+const browserViews = new Map(Object.keys(readCapabilities).map(key => [key, readCapabilities[key].schema]))
+for (const key of ['sections','discussion_notes','status','page','progress','read','experience_list','experience_resolve','search','hybrid_search','discover']) {
+  browserViews.set(key, tools[key].args)
+}
+browserViews.set('ccfa_project', object({ project_id: id }))
+browserViews.set('ccfa_claim', object({ project_id: id }, ['project_id']))
+browserViews.set('list_disagreements', object({ query, limit, offset }))
+browserViews.set('read_disagreement', object({ disagreement_id: id }, ['disagreement_id']))
 
 function installBrowserReader(ctx, runtime, jobs) {
   // Exact Fetch routes on /api are authenticated by the Host and restricted to the owner.
@@ -300,14 +262,16 @@ function installBrowserReader(ctx, runtime, jobs) {
       const envelope = result => Response.json({ type: 'server-response', rpcId: message.rpcId, result })
       try {
         const payload = message.payload
+        const retired = retirement(payload?.action)
+        if (retired) return envelope({ ok: true, value: retired })
         const schema = payload?.action === 'jobs' ? object({}) : browserViews.get(payload?.action)
         if (!schema) throw new Error('未知的知识库浏览操作。')
         validate(payload.args, schema, payload.action)
         const args = payload.action === 'page' ? { ...payload.args, include_entries: true } :
           payload.action === 'discover' ? { ...payload.args, build: false } : payload.args
-        const value = payload.action === 'jobs' ? await jobs.overview(request.signal) : await runtime.run(payload.action, args, request.signal)
+        const value = payload.action === 'capabilities' ? capabilityReport : payload.action === 'jobs' ? await jobs.overview(request.signal) : await runtime.run(payload.action, args, request.signal)
         if (payload.action === 'read') delete value.receipt
-        return envelope({ ok: true, value })
+        return envelope({ ok: true, value:payload.action==='task_status' ? publicTaskStatus(value) : value })
       } catch (error) {
         return envelope({ ok: false, error: { code: 'wiki/read', message: error.message, details: {} } })
       }
@@ -325,8 +289,8 @@ function installControls(ctx, jobs, runtime) {
       let result
       try {
         const fields = message.payload
-        validate(fields, object({ operation: choice('extract', 'retry', 'pause', 'index', 'analyze', 'scan'), sessionId: text('Current session'), problem: text('Research problem') },
-          ['operation']), 'control')
+        validate(fields, object({ operation: choice('extract','retry','pause','index','project_link','ccfa_project','ccfa_claim','experience_distill','experience_update','experience_feedback','import','discussion_save','review'),
+          sessionId: text('Current session'), args:freeObject }, ['operation']), 'control')
         const authorize = () => {
           const agent = ctx.agents.get(fields.sessionId)
           if (!agent?.session) throw new Error('请先打开一个可写的 Harness 会话。')
@@ -337,12 +301,18 @@ function installControls(ctx, jobs, runtime) {
         let value
         if (fields.operation === 'pause') {
           value = jobs.pause()
-        } else if (fields.operation === 'analyze') {
-          const { agent, llm } = authorize()
-          if (!fields.problem?.trim() || fields.problem.length > 500) throw new Error('请选择要比较的研究问题。')
-          const signal = AbortSignal.any([request.signal, AbortSignal.timeout(240_000)])
-          const run = (action, args) => { authorize(); return runtime.run(action, args, signal) }
-          value = await analyzeProblem(run, llm, agent, signal, { problem: fields.problem, limit: 24 })
+        } else if (['project_link','ccfa_project','ccfa_claim','experience_distill','experience_update','experience_feedback','import','discussion_save','review'].includes(fields.operation)) {
+          authorize()
+          const schemas = { project_link:writeCapabilities.project_link.schema,
+            ccfa_claim:tools.ccfa_claim.args,
+            review:tools.review.args,discussion_save:tools.discussion_save.args,
+            import:object({source_id:id,kind,title:note,content:note},['source_id','kind','content']),
+            experience_update:writeCapabilities.experience_update.schema,experience_feedback:tools.experience_feedback.args,
+            ccfa_project:object({project_id:id,title:note}, ['project_id','title']),
+            experience_distill:object({source_id:id,digest}, ['source_id','digest']) }
+          validate(fields.args, schemas[fields.operation], 'control.args')
+          const payload=fields.operation==='review'?{...fields.args,reviewer:'human'}:fields.args
+          value = await runtime.run(fields.operation==='import'?'import_if_absent':fields.operation,payload,request.signal)
         } else {
           value = jobs.start(fields.operation, authorize)
         }
@@ -469,6 +439,8 @@ function writes(action, args) {
 }
 
 async function executeWiki(action, args, run, llm, exec, extractionRoute, auditRoute) {
+  if (action === "capabilities") return capabilityReport
+  if (action === "task_status") return publicTaskStatus(await run(action,args))
   if (action === 'alias' || action === 'disagreement') {
     const { operation, ...fields } = args
     const prefix = action === 'alias' && operation === 'list' ? 'list_aliases' :
@@ -476,14 +448,10 @@ async function executeWiki(action, args, run, llm, exec, extractionRoute, auditR
     return run(prefix, fields)
   }
   if (action === 'review') return run(action, { ...args, reviewer: 'model' })
-  if (action === 'analyze') {
-    if ((args.limit ?? 16) > 40) throw new Error('analyze.limit must be at most 40.')
-    return analyzeProblem(run, llm, exec.agent, exec.signal, { limit: 16, ...args })
-  }
-  const process = async (sourceId, budget, withAnalysis) => {
+  const process = async (sourceId, budget) => {
     let revision, state
-    const trackedRun = async (operation, fields) => {
-      const result = await run(operation, fields)
+    const trackedRun = async (operation, fields, signal) => {
+      const result = await run(operation, fields, signal)
       if (operation === 'progress') revision ??= result.digest
       return result
     }
@@ -491,34 +459,27 @@ async function executeWiki(action, args, run, llm, exec, extractionRoute, auditR
       state = await processSource(trackedRun, llm, exec.agent, exec.signal, sourceId, budget, extractionRoute, auditRoute)
     } catch (error) {
       exec.signal.throwIfAborted()
-      if (revision) await run('batch_failure', { source_id: sourceId, digest: revision, reason: error.message })
+      if (revision && error.code !== 'WIKI_LEASE_LOST') await run('batch_failure', { source_id: sourceId, digest: revision, reason: error.message })
       throw error
-    }
-    if (state.published_now && withAnalysis) {
-      try {
-        state.comparison = await analyzePaper(run, llm, exec.agent, exec.signal, state)
-      } catch (error) {
-        exec.signal.throwIfAborted()
-        state.comparison_error = error.message
-      }
     }
     return state
   }
   if (action === 'process') {
     const budget = args.max_chunks ?? 3
     if (budget > 8) throw new Error('max_chunks must be at most 8.')
-    return process(args.source_id, budget, args.analyze_on_publish !== false)
+    return process(args.source_id, budget)
   }
   if (action !== 'import' && action !== 'sync') return run(action, args)
-  const { extract = true, analyze_on_publish = true, ...input } = args
+  const { extract = true, analyze_on_publish: retiredAnalysisOption, ...input } = args
   if (input.register_all && args.extract === true) throw new Error('register_all only registers sources. Use the Tasks panel to extract them.')
-  const result = await run(action, input)
+  const operation = action==='import' && input.content!==undefined && !Object.hasOwn(input,'expected_digest') ? 'import_if_absent' : action
+  const result = await run(operation,input)
   if (!extract || input.register_all) return result
   let budget = 3
   for (const item of (action === 'import' ? [result] : result.items)) {
     if (!item.needs_extraction || budget < 1) continue
     try {
-      const state = await process(item.source_id, budget, analyze_on_publish)
+      const state = await process(item.source_id, budget)
       item.processing = state
       item.status = state.status
       item.needs_extraction = state.status !== 'ready'
@@ -575,17 +536,20 @@ function installTools(ctx, runtime, jobs, extractionRoute, auditRoute, config) {
       isConcurrencySafe: input => input?.action === 'help' || (allowed.includes(input?.action) && safe(input.action, input.args)),
       execute(input, exec) {
         if (input?.action === 'help') return Object.fromEntries(allowed.map(k => [k, { description: tools[k].description, args: tools[k].args }]))
+        if (retirement(input?.action)) return retirement(input.action)
         if (!allowed.includes(input?.action)) throw new Error('Unknown operation for ' + name)
-        return execute(input.action, input.args ?? {}, exec, name)
+        const args = input.args ?? {}
+        if (name === 'wiki_query' && writes(input.action,args) && input.action !== 'discover') throw new Error('Read operations cannot modify library records.')
+        return execute(input.action, args, exec, name)
       },
     })
   }
   if (config.legacyTools === true) for (const [action, tool] of Object.entries(tools)) {
     if (!enabled(action) || !legacyActions.has(action)) continue
     const name = 'research_wiki_' + action
-    ctx.tools.register({ name, description: tool.description, parameters: tool.args, output,
+    ctx.tools.register({ name, description: retirement(action)?.message || tool.description, parameters: tool.args, output,
       timeoutMs: tool.timeoutMs ?? (action === 'import' ? 600_000 : 120_000),
-      isConcurrencySafe: args => safe(action, args), execute: (args, exec) => execute(action, args, exec, name) })
+      isConcurrencySafe: args => safe(action, args), execute: (args, exec) => retirement(action) || execute(action, args, exec, name) })
   }
 
   async function execute(action, input, exec, toolName) {
@@ -602,17 +566,17 @@ function installTools(ctx, runtime, jobs, extractionRoute, auditRoute, config) {
     }
     const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
     const writable = ['workspace-write', 'danger-full-access'].includes(policy.mode)
-    if (action === 'discover' && !writable) args.build = false
+    if (action === 'discover') args.build = false
     if (writes(action, args) && !writable) {
       throw new Error('This wiki operation writes data and requires a writable Harness session.')
     }
     if (action === 'job_status') return jobs.overview(exec.signal)
     if (action === 'job_pause') return jobs.pause()
-    if (action === 'scan_disagreements' || action === 'job_start') {
-      return jobs.start(action === 'job_start' ? args.operation : 'scan', () => {
+    if (action === 'job_start') {
+      return jobs.start(args.operation, () => {
         const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
         if (!['workspace-write', 'danger-full-access'].includes(policy.mode)) {
-          throw new Error('当前会话只读，无法扫描论文分歧。')
+          throw new Error('当前会话只读，无法启动后台作业。')
         }
         return { agent: exec.agent, llm: ctx.llm }
       })
@@ -628,7 +592,8 @@ function installTools(ctx, runtime, jobs, extractionRoute, auditRoute, config) {
       })
       if (outcome !== 'allowed-once') throw new Error(`Wiki removal did not receive approval (${outcome}).`)
     }
-    const run = (operation, fields) => runtime.run(operation, fields, exec.signal)
+    const run = (operation, fields, signal) => runtime.run(operation, fields,
+      operation === 'task_finish' ? undefined : signal || exec.signal)
     if (action === 'ccfa_packet' && args.output_path) {
       const target = args.output_path
       delete args.output_path

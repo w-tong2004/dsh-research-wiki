@@ -14,6 +14,8 @@ function fixture(replies) {
   } }
   const run = async (op, args) => {
     switch (op) {
+      case 'task_claim': return {acquired:true,token:'test-token',renew_after_ms:10000}
+      case 'task_finish': return {state:args.state}
       case 'progress': return { digest: 'same', status: published ? 'ready' : 'pending', complete: !!saved, next_read_offset: 0 }
       case 'read': return { title: 'Example', kind: 'paper', content: 'A. B.', offset: 0, end_offset: 5, page_ranges: [], receipt: 'range' }
       case 'vocabulary': return []

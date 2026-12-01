@@ -1,10 +1,5 @@
 const READER_CHARS = 9000
 const readerNumber = new Intl.NumberFormat('zh-CN')
-const readerDirections = { positive: '正向', negative: '反向', neutral: '中性', unclear: '方向待定' }
-const readerReferenceIssues = { source_updated: '来源已有更新', evidence_review_downgraded: '证据需重新评估', entry_missing: '原条目已不可用', entry_changed: '原条目已变化' }
-const readerConditions = { dataset_or_task: '数据或任务', metric: '指标', baseline: '基线', budget: '预算' }
-const readerAssessments = { match: '可比', different: '不同', unknown: '未知', not_applicable: '不适用' }
-const readerReviewStates = { supported: '引文支持', unreviewed: '尚未复核', contradicted: '引文反驳', insufficient: '证据不足' }
 const readerIndex = offset => Math.floor(Math.max(0, offset) / READER_CHARS)
 const readerRange = (a, b) => readerNumber.format(a) + ' – ' + readerNumber.format(b)
 
@@ -65,7 +60,18 @@ function readerSelection(viewport, windows, total, revision, selection = viewpor
 export function createReaderViews(React, { request, share, button, badge }) {
   const { createElement: h, useEffect, useLayoutEffect, useMemo, useRef, useState } = React
 
-  function Reader({ route, navigate, related, zotero }) {
+  function HumanReview({save}) {
+    const [status,setStatus]=useState('supported'),[reason,setReason]=useState(''),[message,setMessage]=useState('')
+    const [saving,setSaving]=useState(false)
+    const submit=async()=>{setSaving(true);try {await save({status,reason:reason.trim()});setReason('');setMessage('已保存人工审核')}
+      catch(e){setMessage(e.message)}finally{setSaving(false)}}
+    return h('details',null,h('summary',null,'人工复核'),h('select',{'aria-label':'审核结论',value:status,onChange:e=>setStatus(e.target.value)},
+      [['supported','引文支持'],['contradicted','引文反驳'],['insufficient','证据不足']].map(([k,v])=>h('option',{key:k,value:k},v))),
+      h('textarea',{'aria-label':'审核理由',value:reason,placeholder:'记录关键条件和理由',onChange:e=>setReason(e.target.value)}),
+      button('保存人工审核',submit,'rw-btn',{disabled:saving||!reason.trim()}),message&&h('p',{role:'status'},message))
+  }
+
+  function Reader({ route, navigate, related, zotero, review }) {
     const { name, digest: routeDigest, label } = route
     const origin = Math.max(0, route.hitStart ?? route.offset ?? 0)
     const first = readerIndex(origin)
@@ -124,7 +130,7 @@ export function createReaderViews(React, { request, share, button, badge }) {
         .then(result => {
           if (controller.signal.aborted) return
           if (!result?.digest || result.offset !== offset || (routeDigest && result.digest !== routeDigest)) throw new Error('原文版本或位置已变化，请重新打开资料。')
-          setDoc({ digest: result.digest, total: result.total_length, snapshot: result.snapshot, title: result.title || label || name, kind:result.kind || route.kind })
+          setDoc({ digest: result.digest, total: result.total_length, snapshot: result.snapshot, title: result.title || label || name, kind:result.kind || route.kind, discussion_origin:result.discussion_origin })
           setWindows(new Map([[first, result]]))
           setFrame({ top: first * 1900, height: 620 })
           const readOutline = request('sections', { source_id: name, digest: result.digest }, controller.signal)
@@ -289,11 +295,11 @@ export function createReaderViews(React, { request, share, button, badge }) {
         button('来源目录', () => setSide(value => value === 'outline' ? '' : 'outline'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'outline' }),
         button('关联证据', () => setSide(value => value === 'evidence' ? '' : 'evidence'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'evidence' }),
         button('提炼进度', () => navigate({ screen: 'progress', name, label: doc.title }), 'rw-chip'),
-        doc.snapshot === 'published' && button('阅读最新原文', () => navigate({ screen: 'passage', name, label: doc.title }), 'rw-chip'),
+        ['published','historical'].includes(doc.snapshot) && button('阅读最新原文', () => navigate({ screen: 'passage', name, label: doc.title }), 'rw-chip'),
         zotero,
         share && excerpt && button('附加或复制选中原文', () => addExcerpt(), 'rw-btn', { onMouseDown: e => e.preventDefault() }),
         feedback && h('span', { className: 'rw-meta', role: 'status' }, feedback)),
-      doc.snapshot === 'published' && h('p', { className: 'rw-index-note' }, '正在阅读已发布的旧版原文。'),
+      ['published','historical'].includes(doc.snapshot) && h('p', { className: 'rw-index-note' }, '正在阅读保存的旧版原文。'),
       h('div', { className: 'rw-reader-layout' },
         h('aside', { className: 'rw-reader-side rw-reader-outline', 'aria-label': '来源目录' },
           h('h3', null, '来源目录'),
@@ -330,10 +336,19 @@ export function createReaderViews(React, { request, share, button, badge }) {
             h('span', { className: 'rw-meta' }, (visible + 1) + ' / ' + count),
             button('下一段', () => goTo((visible + 1) * READER_CHARS), 'rw-btn', { disabled: visible + 1 >= count }))),
         h('aside', { className: 'rw-reader-side rw-reader-evidence', 'aria-label': '关联证据' },
-          related?.(doc),
+          related?.(doc, excerpt || (Number.isInteger(route.hitStart) && route.hitText ?
+            {start:route.hitStart,end:route.hitStart+Array.from(route.hitText).length,text:route.hitText} : null)),
           h('h3', null, physical ? '本页证据' : '本段证据'),
           nearby?.length ? nearby.map(item => h('article', { key: item.ordinal, className: 'rw-reader-citation' },
             badge(item.review_status),
+            item.reviewer && h('small',null,'审核人 · '+item.reviewer),
+            item.review_reason && h('p',null,'审核理由 · '+item.review_reason),
+            item.condition && h('p',null,'报告条件 · '+item.condition),
+            review && doc.snapshot==='current' && h(HumanReview,{save:async fields=>{
+              const updated=await review({source_id:name,digest:doc.digest,ordinal:item.ordinal,...fields})
+              setEvidence(prev=>prev.map(v=>v.ordinal===item.ordinal?{...v,...updated}:v))
+            }}),
+            item.interpretation && h('p',null,'模型整理 · '+item.interpretation),
             h('button', { type: 'button', className: 'rw-link', onClick: () => goTo(item.evidence_start, item.evidence) }, item.claim || '定位引文'),
             item.evidence && h('blockquote', null, item.evidence),
             share && item.evidence && button('附加或复制引文', () => addExcerpt(item), 'rw-link'))) :
@@ -341,104 +356,16 @@ export function createReaderViews(React, { request, share, button, badge }) {
           excerptsOffset != null && button('加载更多证据', () => loadEvidence({ revision: doc.digest, signal: lifetime.current.signal, offset: excerptsOffset }), 'rw-link', { disabled: evidenceLoading }))))
   }
 
-  function Difference({ data, openAnchor, evidenceCard }) {
-    const [feedback, setFeedback] = useState('')
-    const refs = [...(data.entries || [])].sort((left, right) => {
-      const order = { positive: 0, negative: 1, neutral: 2, unclear: 3 }
-      return (order[left.direction] ?? 4) - (order[right.direction] ?? 4)
-    })
-    async function shareDifference() {
-      try {
-        const lines = [data.title, data.reason, ...Object.entries(data.conditions || {}).map(([k, v]) =>
-          readerConditions[k] + ' · ' + readerAssessments[v.assessment] + ' · ' + v.detail)]
-        for (const { entry, direction } of refs) if (entry) {
-          lines.push([readerDirections[direction], entry.title, entry.evidence_page != null ? 'PDF 第 ' + entry.evidence_page + ' 页' : '', entry.evidence].filter(Boolean).join(' · '))
-        }
-        await share?.(lines.filter(Boolean).join('\n\n'), 'context')
-        setFeedback('已处理分歧记录')
-      } catch (error) { setFeedback(String(error.message || error)) }
-    }
-    return h('section', { className: 'rw-reader-data-pane', 'aria-label': '论文分歧对照' },
-      h('div', { className: 'rw-article-head' }, badge(data.effective_status || data.status),
-        data.stale && h('span', { className: 'rw-meta' }, '引用已变化，需重新核对'),
-        share && button('附加或复制分歧记录', shareDifference, 'rw-link'),
-        feedback && h('span', { role: 'status', className: 'rw-meta' }, feedback)),
-      h('p', { className: 'rw-reason rw-diff-reason' }, data.reason),
-      h('h3', { className: 'rw-section-title' }, '实验条件对照'),
-      h('dl', { className: 'rw-condition-matrix' }, ...Object.entries(readerConditions).map(([key, label]) => {
-        const cell = data.conditions?.[key]
-        return h('div', { key }, h('dt', null, label),
-          h('dd', null, h('span', { className: 'rw-condition-color', 'data-condition': cell?.assessment || 'unknown' },
-            readerAssessments[cell?.assessment] || '未知'), cell?.detail && h('p', null, cell.detail)))
-      })),
-      h('h3', { className: 'rw-section-title' }, '双方证据'),
-      h('div', { className: 'rw-diff-columns' }, ...refs.map(ref => h('section', {
-        key: JSON.stringify([ref.source_id, ref.digest, ref.ordinal]), className: 'rw-diff-side', 'data-direction': ref.direction,
-      }, h('h4', null, readerDirections[ref.direction] || '方向待定'),
-      ref.issue && h('p', { className: 'rw-meta' }, readerReferenceIssues[ref.issue] || ref.issue),
-      ref.entry ? h(React.Fragment, null, evidenceCard(ref.entry),
-        ref.entry.evidence_start != null && button('定位这一侧原文', () => openAnchor(ref.entry), 'rw-btn')) :
-        h('p', { className: 'rw-meta' }, '原证据不可用 · 版本 ' + (ref.digest || '').slice(0, 12))))))
-  }
-
-  function Compare({ data, openAnchor, evidenceCard }) {
-    const [status, setStatus] = useState('')
-    const [group, setGroup] = useState(false)
-    const [sort, setSort] = useState({ column: 'title', direction: 1 })
-    const [active, setActive] = useState(null)
-    const cols = [['title','来源'], ['method','方法'], ['claim','核心发现'], ['condition','实验条件'],
-      ['review_status','复核状态'], ['evidence_page','页码']]
-    const shown = (data.entries || []).filter(row => !status || (row.review_status || 'unreviewed') === status)
-    const key = row => JSON.stringify([row.source_id, row.digest, row.ordinal])
-    const selected = shown.find(row => key(row) === active)
-    const compare = new Intl.Collator('zh-CN', { numeric: true })
-    shown.sort((left, right) => (group ? compare.compare(left.method || '', right.method || '') : 0) ||
-      sort.direction * compare.compare(String(left[sort.column] ?? ''), String(right[sort.column] ?? '')))
-    function changeSort(column) {
-      setSort(previous => ({ column, direction: previous.column === column ? -previous.direction : 1 }))
-    }
-    const segments = []
-    let previousGroup = null
-    for (const row of shown) {
-      const method = row.method || '未标注方法'
-      if (!segments.length || (group && previousGroup !== method)) {
-        segments.push({ method, rows: [] })
-        previousGroup = method
-      }
-      segments.at(-1).rows.push(h('tr', { key: key(row), 'data-selected': key(row) === active ? '' : undefined, onClick: () => setActive(key(row)) },
-        h('td', null, button(row.title || row.source_id, () => setActive(key(row)), 'rw-link', { 'aria-pressed': key(row) === active })),
-        h('td', null, row.method || '—'), h('td', null, row.claim || '—'), h('td', null, row.condition || '—'),
-        h('td', null, badge(row.review_status || 'unreviewed')), h('td', null, row.evidence_page ?? '—')))
-    }
-    return h('section', { className: 'rw-reader-data-pane', 'aria-label': '多来源对照' },
-      h('div', { className: 'rw-compare-controls' },
-        h('p', { className: 'rw-meta' }, '关联 ' + data.source_count + ' 个来源 · 当前显示 ' + shown.length + ' 条证据' + (data.truncated ? '（部分结果）' : '')),
-        h('label', null, '复核状态 ', h('select', { value: status, onChange: e => setStatus(e.target.value) },
-          h('option', { value: '' }, '全部'), ...Object.entries(readerReviewStates).map(([value, label]) => h('option', { key: value, value }, label)))),
-        h('label', null, h('input', { type: 'checkbox', checked: group, onChange: e => setGroup(e.target.checked) }), ' 按方法分组')),
-      h('div', { className: 'rw-compare-layout', 'data-inspector': selected ? '' : undefined },
-        shown.length ? h('div', { className: 'rw-compare-scroll', role: 'region', 'aria-label': '多来源对照表', tabIndex: 0 },
-          h('table', { className: 'rw-compare-table' }, h('thead', null, h('tr', null, ...cols.map(([key, label]) =>
-            h('th', { key, scope: 'col', 'aria-sort': sort.column === key ? (sort.direction === 1 ? 'ascending' : 'descending') : undefined },
-              button(label, () => changeSort(key), 'rw-link'), sort.column === key && h('span', { 'aria-hidden': true }, sort.direction === 1 ? ' ↑' : ' ↓'))))),
-          ...segments.map(({ method, rows }, index) => h('tbody', { key: method + index },
-            group && h('tr', { className: 'rw-compare-group' }, h('th', { colSpan: cols.length, scope: 'rowgroup' }, method)), ...rows)))) :
-          h('p', { className: 'rw-empty' }, '没有符合筛选条件的证据。'),
-        selected && h('aside', { className: 'rw-compare-inspector', 'aria-label': '选中证据' },
-          h('div', { className: 'rw-article-head' }, h('h3', null, '选中证据'), button('关闭证据', () => setActive(null), 'rw-link')),
-          evidenceCard(selected), selected.evidence_start != null && button('定位原文', () => openAnchor(selected), 'rw-btn'))))
-  }
-  return { Reader, Difference, Compare }
+  return { Reader }
 }
 
 export const readerStyles = `
 .rw-reader { container-type:inline-size; container-name:rw-reader; min-width:0; }
-.rw-reader-data-pane { container-type:inline-size; container-name:rw-reader-data; min-width:0; }
-.rw-reader-tools,.rw-reader-pagebar,.rw-reader-foot,.rw-compare-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.rw-reader-tools,.rw-reader-pagebar,.rw-reader-foot { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
 .rw-reader-tools { margin-bottom:12px; }
 .rw-reader-tools .rw-reader-toggle { display:none; }
 .rw-reader-layout { display:grid; grid-template-columns:minmax(130px,176px) minmax(0,1fr) minmax(155px,200px); gap:12px; align-items:start; }
-.rw-reader-side,.rw-reader-center,.rw-compare-inspector { min-width:0; border:1px solid var(--rw-line); border-radius:12px; background:var(--rw-paper); }
+.rw-reader-side,.rw-reader-center { min-width:0; border:1px solid var(--rw-line); border-radius:12px; background:var(--rw-paper); }
 .rw-reader-side { display:grid; gap:9px; padding:12px; max-height:min(68vh,780px); overflow-y:auto; }
 .rw-reader-side h3 { font-size:13px; }
 .rw-reader-section { display:block; border:0; border-radius:7px; padding:6px 7px; padding-inline-start:calc(7px + var(--rw-depth) * 9px); background:transparent; text-align:start; width:100%; line-height:1.4; overflow-wrap:anywhere; }
@@ -463,41 +390,10 @@ export const readerStyles = `
 .rw-reader-skeleton { display:grid; gap:11px; min-height:132px; padding:14px; }
 .rw-reader-placeholder i,.rw-reader-skeleton i { display:block; height:12px; border-radius:6px; background:var(--rw-wash); }
 .rw-reader-skeleton i:nth-child(even) { width:76%; }
-.rw-condition-matrix { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
-.rw-condition-matrix > div { border:1px solid var(--rw-line); border-radius:9px; padding:10px; }
-.rw-condition-matrix dt { font-size:12px; color:var(--rw-muted); margin-bottom:5px; }
-.rw-condition-matrix dd p { margin-block-start:4px; }
-.rw-condition-color { display:inline-flex; padding:1px 6px; border-radius:5px; font-size:12px; background:var(--rw-wash); font-weight:600; }
-[data-condition="match"] { color:light-dark(#155948,#99e8cc); background:light-dark(#e0f5ed,#19372f); }
-[data-condition="different"] { color:light-dark(#89482a,#ffc0a0); background:light-dark(#feece1,#432e26); }
-.rw-diff-reason { margin-block:8px 15px !important; }
-.rw-diff-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; align-items:start; }
-.rw-diff-side { min-width:0; border:1px solid var(--rw-line); border-inline-start:3px solid var(--rw-line); border-radius:9px; padding:10px; }
-.rw-diff-side[data-direction="positive"] { border-inline-start-color:light-dark(#2e7867,#83cbb7); }
-.rw-diff-side[data-direction="negative"] { border-inline-start-color:light-dark(#a8522f,#ed9c78); }
-.rw-diff-side .rw-evidence,.rw-compare-inspector .rw-evidence { padding-inline:0; margin-block:5px; min-width:0; }
-.rw-compare-controls { margin-bottom:10px; }
-.rw-compare-controls label { white-space:nowrap; }
-.rw-compare-controls select { max-width:100%; color:var(--rw-ink); background:var(--rw-paper); border:1px solid var(--rw-line); border-radius:6px; padding:3px; }
-.rw-compare-layout { display:grid; gap:10px; }
-.rw-compare-layout[data-inspector] { grid-template-columns:minmax(0,1fr) minmax(160px,30%); }
-.rw-compare-scroll { overflow:auto; border:1px solid var(--rw-line); border-radius:10px; max-height:61vh; }
-.rw-compare-table { border-collapse:collapse; width:100%; min-width:550px; text-align:start; font-size:13px; }
-.rw-compare-table th,.rw-compare-table td { padding:8px 10px; text-align:start; vertical-align:top; border-bottom:1px solid var(--rw-line); }
-.rw-compare-table thead { position:sticky; top:0; background:var(--rw-paper); }
-.rw-compare-table tbody tr:not(.rw-compare-group) { cursor:pointer; }
-.rw-compare-table tbody tr:nth-child(even),.rw-compare-group,.rw-compare-table tbody tr:hover,.rw-compare-table tr[data-selected] { background:var(--rw-wash); }
-.rw-compare-table td:last-child { white-space:nowrap; }
-.rw-compare-inspector { padding:10px; align-self:start; max-height:61vh; overflow-y:auto; }
 @container rw-reader (max-width:760px) {
   .rw-reader-tools .rw-reader-toggle { display:inline-flex; }
   .rw-reader-layout { grid-template-columns:minmax(0,1fr); }
   .rw-reader-side { display:none; max-height:180px; }
   .rw-reader[data-side="outline"] .rw-reader-outline,.rw-reader[data-side="evidence"] .rw-reader-evidence { display:grid; order:-1; }
-}
-@container rw-reader-data (max-width:640px) {
-  .rw-condition-matrix { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .rw-diff-columns,.rw-compare-layout[data-inspector] { grid-template-columns:minmax(0,1fr); }
-  .rw-compare-inspector { order:-1; }
 }
 `

@@ -2,6 +2,7 @@
 
 from collections import deque
 import json
+import math
 import re
 
 
@@ -22,17 +23,81 @@ _NOISE = re.compile(r"^\s*(?:[|/\\-]|\d+%|(?:debug|trace|progress)[: ].*)\s*$", 
 _ZERO = re.compile(r"\b(?:0|no)\s+(?:failed|errors?|failures?)\b", re.I)
 _NO_TESTS = re.compile(r"\b(?:0\s+passed|no tests (?:ran|collected))\b", re.I)
 _CHECK = re.compile(r"(?:test|verify|lint|assert|check|validate|health|build|smoke|测试|验证|检查)", re.I)
+_ACCEPTANCE = re.compile(
+    r"^(?:task[ _-]+acceptance|whole[ _-]+task[ _-]+result|整项任务验收|整体验收)"
+    r"\s*[:：=]\s*(passed|pass|success|failed|fail|failure|unknown|inconclusive|通过|成功|失败|不确定)"
+    r"(?:\s*[|;；]\s*(.+))?$", re.I,
+)
+_WHOLE_RESULT = re.compile(
+    r"(?:\b(?:the |this )?(?:whole |entire )?(?:task|issue|instance|project) (?:was |is |has been )?"
+    r"(?:fully )?(?:resolved|completed successfully|accepted|passed)(?:\b|$)|"
+    r"\b(?:all|every) (?:of the )?(?:task |project )?(?:acceptance criteria|acceptance tests|requirements) "
+    r"(?:were |are |have been )?(?:met|passed|satisfied)\b|"
+    r"(?:该|本|整项|整个|全部)?(?:任务|需求|验收项)(?:均|全部|最终|已经|已)*(?:验收通过|通过验收|全部达成|已解决)|"
+    r"(?:全部|所有)(?:任务)?验收(?:条件|标准|用例|项)(?:均|全部|已经|已)*(?:满足|通过|达成))", re.I)
+_UNCERTAIN = re.compile(
+    r"\b(?:not|never|might|maybe|possibly|should|would|could|if|pending|unverified|partially|unlikely|unknown)\b"
+    r"|未能|未通过|未解决|尚未|如果|可能|推测|待验收|待确认|部分通过", re.I)
+_NEGATIVE_TERMINAL = re.compile(
+    r"\b(?:task|issue|instance|acceptance|requirements?)\b.{0,45}\b(?:unresolved|failed|incomplete|pending|unknown|unverified|not (?:met|accepted|resolved|passed))\b"
+    r"|(?:任务|验收|需求).{0,18}(?:未解决|未通过|待确认|待验收|不确定|失败)", re.I)
+
+
+def _verdict_record(record, typ, role):
+    if role in ("assistant", "developer", "system"):
+        return None
+    ident = record.get("instance_id") or record.get("task_id") or record.get("issue_id")
+    if not isinstance(ident, (str,int)) or isinstance(ident,bool) or not str(ident).strip():
+        return None
+    scope = str(record.get("scope","")).lower()
+    if scope and scope not in ("task", "instance", "issue", "whole_task", "end_to_end"):
+        return None
+    if record.get("is_error") is True or record.get("isError") is True:
+        return False
+    if str(record.get("status","")).lower() in ("failed","unresolved","error","inconclusive","partial"):
+        return False
+    # Some benchmark graders (e.g. per-instance reports) expose the terminal Boolean directly.
+    if type(record.get("resolved")) is bool and (
+            "instance_id" in record or typ in ("task_result","benchmark_result","grading_result","grader_result")):
+        return record["resolved"]
+    terminal_type = typ in ("task_result","benchmark_result","grading_result","grader_result",
+                            "task_acceptance","acceptance_result","human_review","human_acceptance")
+    evidence = any(record.get(k) for k in ("evidence","checks","tests","criteria","report","report_path",
+                                            "artifact","grader","verification","receipt"))
+    if not (terminal_type or scope) or not evidence:
+        return None
+    outcome = record.get("outcome",record.get("status",record.get("passed",record.get("success"))))
+    if type(outcome) is bool:
+        return outcome
+    if isinstance(outcome,str):
+        return outcome.strip().lower() in ("success","passed","pass","resolved","accepted","通过","成功")
+    score = record.get("score")
+    cutoff = record.get("pass_threshold", record.get("max_score"))
+    if all(type(x) in (int,float) and math.isfinite(x) for x in (score,cutoff)):
+        if "pass_threshold" not in record:
+            return score == cutoff
+        return score <= cutoff if record.get("lower_is_better") is True or record.get("higher_is_better") is False else score >= cutoff
+    return None
 
 
 def _outcome(line):
     if _IGNORE.match(line):
         return None
     line = _ZERO.sub("", line)
+    if _NEGATIVE_TERMINAL.search(line):
+        return "failure"
+    if _UNCERTAIN.search(line) and re.search(r"\b(?:end.to.end|task|issue|instance|acceptance)\b|任务|验收", line, re.I):
+        return "failure"
+    if _FAIL.search(line):
+        return "failure"
+    acceptance = _ACCEPTANCE.fullmatch(line.strip())
+    if acceptance:
+        return "success" if acceptance[1].lower() in ("pass", "passed", "success", "通过", "成功") else "failure"
+    if _WHOLE_RESULT.search(line) and not _UNCERTAIN.search(line):
+        return "success"
     exit_status = _EXIT.search(line)
     if exit_status:
         return "execution_success" if int(exit_status[1]) == 0 and not _FAIL.search(line) else "failure"
-    if _FAIL.search(line):
-        return "failure"
     if _PASS.search(line) and not _NO_TESTS.search(line):
         return "success"
     return None
@@ -61,6 +126,14 @@ def _events(record):
         .replace(".", "_")
         .replace("/", "_")
     )
+    verdict = _verdict_record(record, typ, role)
+    if verdict is not None:
+        yield "verdict", str(record.get("instance_id") or record.get("task_id") or record.get("issue_id")), "success" if verdict else "failure"
+        return
+    if role in ("human","reviewer","user"):
+        for line in _text(record).splitlines():
+            if (_WHOLE_RESULT.search(line) or _NEGATIVE_TERMINAL.search(line)) and not _IGNORE.match(line):
+                yield "reviewer", line.strip(), _outcome(line.strip())
     data = record.get("data")
     if typ in ("tool_result", "tool_call") and isinstance(data, dict):
         if typ == "tool_result" and isinstance(data.get("message"), dict):
@@ -91,8 +164,6 @@ def _events(record):
                     "tool_use",
                     "tool_call",
                     "function_call",
-                    "tool_result",
-                    "tool-result",
                 ):
                     yield from _events(item)
         return
@@ -185,6 +256,11 @@ def _json_events(text, obj, left, right):
                 pos = _space(text, pos + 1, right)
         return
     for role, line, state in _events(obj):
+        if role == "verdict":
+            # Keep the actual scope, task ID, grade and supporting fields together in the receipt.
+            if right - left <= 16384:
+                yield role, text[left:right], state, left, right
+            continue
         if right - left <= 2400:
             yield role, line, state, left, right
             continue
@@ -277,3 +353,47 @@ def fold(text, start, end):
         "result": final[0],
         "ranges": list(dict.fromkeys((v[1], v[2]) for v in selected)),
     }
+
+
+def accepted(text, start=0, end=None):
+    """Validate an observed terminal whole-task acceptance and the selected evidence window."""
+    end = len(text) if end is None else end
+    final = None
+    checked = False
+    command = ""
+    grader_task = None
+    for role, line, state, left, right in _records(text, 0, len(text)):
+        match = _ACCEPTANCE.fullmatch(line.strip()) if role in ("log", "observed") else None
+        natural = role in ("log","observed","reviewer") and _WHOLE_RESULT.search(line) and not _UNCERTAIN.search(line)
+        if role == "verdict":
+            obj = json.loads(line)
+            ident = next(i for r,i,_ in _events(obj) if r=="verdict")
+            if grader_task is not None and grader_task!=ident:
+                raise ValueError("Select one independently graded whole-task execution per source")
+            grader_task = ident
+            final = (left,right) if state=="success" else None
+            checked = state=="success"
+        elif match or natural:
+            final = (left, right) if state == "success" and checked else None
+        elif state == "failure" or role == "action":
+            final = None
+            if state == "failure":
+                checked = False
+            if role == "action":
+                command = line
+                checked = False
+        elif state == "success" or state == "execution_success" and _CHECK.search(command):
+            checked = True
+    if final is None or final[0] < start or final[1] > end:
+        raise ValueError("失败执行轨迹或缺少整项验收。Select an observed whole-task acceptance result; partial checks are insufficient.")
+    trace = fold(text, start, end)
+    if trace["outcome"] != "success":
+        raise ValueError("The complete selected execution did not pass acceptance")
+    return trace
+
+
+def structured_log(text):
+    """Identify serialized tool logs or plaintext terminal grading records carried as notes."""
+    if not text.lstrip().startswith(("{", "[")):
+        return any(_ACCEPTANCE.fullmatch(line.strip()) for line in text.splitlines())
+    return any(role in ("observed", "action", "verdict") for role, *_ in _records(text, 0, len(text)))

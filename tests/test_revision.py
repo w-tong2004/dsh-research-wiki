@@ -109,8 +109,9 @@ class RevisionsTest(unittest.TestCase):
         self.ack(self.read(new), [{"problem": "Setup", "claim": "Different setup", "evidence": new}])
         library.finalize(self.db, "paper", digest(new))
         self.assertEqual(library.compare(self.db, "Setup")["entries"][0]["evidence"], new)
-        with self.assertRaisesRegex(ValueError, "revision is no longer available"):
-            self.read(old)
+        historic = self.read(old)
+        self.assertEqual((historic["snapshot"], historic["content"], historic["evidence_receipt"]),
+                         ("historical", old, initial["receipt"]))
         self.assertTrue(library.remove(self.db, "paper"))
         self.assertFalse(library.search(self.db, "Setup")["entries"])
         with closing(sqlite3.connect(self.db)) as conn:
@@ -161,7 +162,7 @@ class RevisionsTest(unittest.TestCase):
         self.assertEqual(found["review_status"], "insufficient")
         self.assertEqual(found["reviewer"], "model")
         self.assertIn("证据不足", library.page(self.db, "source", "paper")["markdown"])
-        self.assertTrue(any(node.get("review_status") == "insufficient" for node in library.graph(self.db)["nodes"]))
+        self.assertEqual(found["review_status"], "insufficient")
         library.review(self.db, "paper", digest(text), found["ordinal"], "insufficient", "Checked manually")
         library.finalize(self.db, "paper", digest(text))
         self.assertEqual(library.search(self.db, "Method B")["entries"][0]["reviewer"], "human")

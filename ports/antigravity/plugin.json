@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "research-wiki",
   "displayName": "研究经验库",
-  "version": "0.12.0",
-  "description": "从左侧 Plugins 打开本机研究经验库，浏览资料、搜索原文和查看关系图。也可在对话中整理选定的笔记、课题和实验经验。",
+  "version": "1.0.0",
+  "description": "从左侧 Plugins 打开本机研究经验库，查找证据、整理课题和复用研究经验。也可在对话中整理选定的笔记、课题和实验经验。",
   "suggestedPrompts": [
     "打开研究经验库。",
     "在经验库中找与智能体失败恢复有关的研究，附上可以回查的原句。"

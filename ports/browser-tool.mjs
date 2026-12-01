@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises'
 
-const uri = 'ui://research-wiki/library-v5.html'
+const uri = 'ui://research-wiki/library-v1-0.html'
 const mimeType = 'text/html;profile=mcp-app'
 const title = '研究经验库'
-const description = 'Open the interactive local research library to browse sources, read original passages, search, or explore the evidence graph.'
+const description = 'Open the interactive local research library to browse sources, read original passages, search, compare project materials, or inspect verified successful procedures.'
 
 export function createBrowserTool(host) {
   const codex = host === 'codex'

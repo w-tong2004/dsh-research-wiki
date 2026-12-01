@@ -1,42 +1,38 @@
-# 三个客户端共用一份资料库
+# 资料库升级与恢复
 
-## 找到实际使用的数据库
+Windows 三端默认从 %LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3 定位同一库。自定义安装请将 DSH 的 libraryPath 和跨端工具的 DSH_RESEARCH_WIKI_DB 指向同一绝对路径。迁移命令在新版源码或安装包的核心目录运行。
 
-DeepSeek Harness、Codex 和 Antigravity 在同一台电脑上使用同一个 SQLite 文件。Windows 默认路径为 `%LOCALAPPDATA%\DeepSeekHarness\research-wiki\library.sqlite3`。资料来源、保存的原文、索引、证据和提炼进度都在这份库里。
+## 备份与核对
 
-DSH 按 `libraryPath`、`DSH_RESEARCH_WIKI_DB`、默认路径的顺序选库。如果 DSH 已设自定义路径，在 Codex 和 Antigravity 的研究经验库 MCP 服务下设置相同的 `DSH_RESEARCH_WIKI_DB`。这个值必须是数据库**文件**的绝对路径。保存配置后重新加载服务或重开客户端。
+选择不存在的主库目标、备份文件，分别保留旧库、本地一致性备份和新版主库。备份目录应位于持久化本地磁盘。
 
-- Codex 本地插件包使用 `mcp.json`。在插件市场的解压目录中，配置位于 `plugins/research-wiki/mcp.json`。更新本地插件后使 Codex 读取更新过的配置。
-- Antigravity 使用插件目录里的 `mcp_config.json`。用户级安装的默认目录为 `%USERPROFILE%\.gemini\config\plugins\research-wiki\`。
-
-以下是 MCP 配置中 `wiki` 服务的 `env` 示例。把示例路径改成实际路径，其余服务字段沿用现有配置。
-
-```json
-{
-  "DSH_RESEARCH_WIKI_DB": "D:/Research/library.sqlite3",
-  "RESEARCH_WIKI_IMPORT_ROOTS_JSON": "[\"D:/Research/papers\"]"
-}
+```powershell
+$original = Join-Path $env:LOCALAPPDATA 'DeepSeekHarness\research-wiki\library.sqlite3'
+$master = Join-Path (Split-Path $original) 'library.v1.sqlite3'
+$copy = Join-Path (Split-Path $original) 'backups\library-pre-v1.sqlite3'
+python -m store.workspace_migrate migrate --source $original --target $master --backup $copy
+python -m store.workspace_migrate verify --source $copy --target $master
 ```
 
-第二行按需设置。Codex 和 Antigravity 可直接登记你选中的文字。如需通过对话导入磁盘上的 PDF、Markdown 或 TXT，先用 `RESEARCH_WIKI_IMPORT_ROOTS_JSON` 声明可以读取的目录。`wiki_query` 的 `import_scopes` 列出目录序号，`wiki_ingest` 的 `import_file` 接收目录序号和相对路径。需要指定 Python 时，可设置 `DSH_RESEARCH_WIKI_PYTHON`。
+对照报告逐表核验来源、证据、讨论、课题、审核和可恢复的旧版本。旧版已缺的历史版本单列。准入规则排除的执行记录可在受保护的旧备份中核查。旧镜像可用 `python -m store.legacy_files <目录>` 检查，附加 `--copy-edits-to <新目录>` 可保存手工改写和自行添加的页面。
 
-## 用独立测试库验证
+## 激活
 
-准备一份独立的临时 SQLite 路径。在 DSH 的插件设置填入该路径作为 `libraryPath`，在 Codex 和 Antigravity 的插件配置里将 `DSH_RESEARCH_WIKI_DB` 指向同一文件。重新加载客户端后，再导入示例论文或创建临时笔记。
+在候选主库上完成索引构建、真实查询、三端和回退演练。停止当前提炼及外部写任务，部署新版插件，然后切换。并发写入造成与备份不一致时，激活命令终止。重新取得一致副本并核对后再切换。
 
-1. 在 DSH 的可写对话中说“保存一条临时测试笔记，正文是‘跨端核验第一版’，给我来源编号”。
-2. 在 Codex 给出这个编号，让它读出原文，再沿用编号把正文改成“跨端核验第二版”。
-3. 在 Antigravity 给出同一个编号，核对是否读到“第二版”。试验完可以在对话里明确要求删除这条临时来源。
-4. 回到 DSH 或 Codex 刷新资料页，核对结果。移除库中的来源会同步反映在共用库里，导入时使用的原始文件仍留在磁盘。
+```powershell
+python -m store.deployment activate --configured $original --target $master --backup $copy
+```
 
-用 0.12.0 验收论文讨论要点时，在 DSH 可写对话中说“把刚才关于《示例论文》的三个要点存到这篇论文下面”。到 Codex 和 Antigravity 查看同一篇论文下的「讨论要点」，或者在对话中请求读回。
+旧库文件保留写屏障。新版每次请求会读取配置入口旁的激活记录。重载宿主可更新已经加载的工具和界面。capabilities 返回协议版本，status 返回实际读取的主库路径。向量索引是相邻的 .search-v1.sqlite3 文件，损坏或配置改变时可以重建。
 
-资料页适合浏览与搜索，增删改在可写对话中执行。如果资料改动后页面还显示旧内容，可点击「刷新」。更新或移除时如果版本已经变化，先重新读取并核对目标。
+## 回退
 
-## 备份、升级和模型数据
+仅索引有问题时，有可用前代则调用 rollback_index。应用或库格式需要回退时，停止写任务，指定一个未使用的恢复文件。
 
-- **备份前退出三个客户端**，再复制数据库。如果需要在运行中备份，使用 SQLite 的 `.backup` 或 Python 的 `Connection.backup()`，这样可以包含 WAL 中已经提交的写入。
-- **升级沿用原库。** DSH 在首次写入时会进行必要的 SQLite 结构迁移。已有的 0.1 版条目仍可查询，旧版缺少的覆盖率或页码验证信息会保留为未知。更换检索模型后，用 DSH 的「仅建立索引」为对应版本重建索引。
-- **本地浏览与模型对话。** 资料页的浏览、原文阅读和关键词检索在本机完成。通过对话请求的摘录会进入当前模型上下文。DSH 调用模型提炼、复核或分析研究分歧时，也会把所需片段交给选用的模型。
+```powershell
+$recovery = Join-Path (Split-Path $original) 'backups\recovery-after-cutover.sqlite3'
+python -m store.deployment restore --configured $original --recovery $recovery --backup $copy
+```
 
-[回到项目首页](../README.md)
+恢复操作冻结新版写入，保留切换后新增、修改和删除，再把恢复后的状态发布到旧客户端配置的路径。保留原始备份、新版库与恢复镜像。恢复镜像旁的 `.v1-records.jsonl` 提供可用文本编辑器打开的课题资料关联、引文、历史版本和经验扩展记录。镜像已落盘而发布中断时，使用同一配置和恢复文件执行 `python -m store.deployment finish-restore --configured $original --recovery $recovery`。重新启用旧版本插件后，用原路径读回升级后保存的笔记。

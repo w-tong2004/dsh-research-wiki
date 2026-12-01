@@ -70,6 +70,10 @@ def _projects(conn, args):
         g.strings(args[k], k) if k in args else json.loads(current[k]) if current else []
         for k in ("public_terms", "private_terms")
     )
+    if current and (title,public,private)==(current["title"],json.loads(current["public_terms"]),json.loads(current["private_terms"])):
+        return _project_info(current)
+    if current and args.get("revision") is None:
+        raise ValueError("Updating an existing project needs its current revision")
     conn.execute(
         """INSERT INTO ccfa_projects VALUES(?,?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET
                     title=excluded.title, public_terms=excluded.public_terms,private_terms=excluded.private_terms,updated_at=excluded.updated_at""",
@@ -89,22 +93,24 @@ def _read_claims(conn, ident):
     for row in conn.execute(
         "SELECT * FROM ccfa_claim_ledger WHERE project_id=? ORDER BY claim_id", (ident,)
     ):
-        refs = json.loads(row["linked_refs_json"])
+        refs = [{"relation":"supports", **ref} for ref in json.loads(row["linked_refs_json"])]
         valid = True
         supported = False
         for ref in refs:
             try:
                 evidence = g.anchor(conn, ref)
-                supported |= _supports(conn, evidence, row["claim_text"])
+                supported |= ref["relation"] == "supports" and _supports(conn, evidence, row["claim_text"])
             except ValueError:
                 valid = False
-        valid &= row["verification_state"] != "verified" or supported
+        conflicting = any(ref["relation"]=="contradicts" for ref in refs)
+        valid &= row["verification_state"] != "verified" or (supported and not conflicting)
         items.append(
             {
                 "claim_id": row["claim_id"],
                 "text": row["claim_text"],
                 "state": row["verification_state"],
                 "effective_state": row["verification_state"] if valid else "needs_review",
+                "has_conflicting_evidence": conflicting,
                 "refs": refs,
                 "section_target": row["section_target"],
             }
@@ -131,7 +137,7 @@ def _claims(conn, args):
     if args.get("revision") is not None and str(args["revision"]) != str(project["updated_at"]):
         raise ValueError("Project changed; reload its revision")
     if "text" not in args:
-        return {"project_id": ident, "items": _read_claims(conn, ident)}
+        return {"project_id": ident, "revision": str(project["updated_at"]), "items": _read_claims(conn, ident)}
     text = g.string(args["text"], "text", 8000)
     cid = g.string(args.get("claim_id", g.key(text)), "claim_id", 200)
     state = args.get("state", "proposed")
@@ -140,11 +146,33 @@ def _claims(conn, args):
     refs = args.get("refs", [])
     if not isinstance(refs, list) or len(refs) > 32:
         raise ValueError("refs must contain at most 32 receipts")
-    checked = [g.anchor(conn, r) for r in refs]
-    if state == "verified" and not any(_supports(conn, ref, text) for ref in checked):
+    checked = []
+    seen = {}
+    for ref in refs:
+        anchor = g.anchor(conn,ref)
+        relation = ref.get("relation","supports")
+        if relation not in ("supports","limits","contradicts"):
+            raise ValueError("Claim evidence relation must be supports, limits or contradicts")
+        receipt = anchor["receipt"]
+        if receipt in seen and seen[receipt]!=relation:
+            raise ValueError("One evidence span cannot have conflicting roles in the same claim")
+        if receipt not in seen:
+            checked.append({**anchor,"relation":relation})
+            seen[receipt]=relation
+    if state == "verified" and not any(ref["relation"]=="supports" and _supports(conn, ref, text) for ref in checked):
         raise ValueError(
             "A verified claim needs a current exact quote or a matching independently supported entry"
         )
+    previous = conn.execute("SELECT * FROM ccfa_claim_ledger WHERE project_id=? AND claim_id=?", (ident,cid)).fetchone()
+    saved_refs = [g.without_quote(r) for r in checked]
+    section = str(args.get("section_target", ""))[:300]
+    if previous:
+        previous_refs=[{"relation":"supports",**r} for r in json.loads(previous["linked_refs_json"])]
+        if (previous["claim_text"],previous["verification_state"],previous_refs,
+                previous["section_target"]) == (text,state,saved_refs,section):
+            return {"project_id":ident,"claim_id":cid,"state":state,"revision":str(project["updated_at"])}
+        if args.get("revision") is None:
+            raise ValueError("Updating an existing claim needs its current project revision")
     conn.execute(
         """INSERT INTO ccfa_claim_ledger VALUES(?,?,?,?,?,?,?) ON CONFLICT(project_id,claim_id) DO UPDATE SET
                     claim_text=excluded.claim_text,verification_state=excluded.verification_state,linked_refs_json=excluded.linked_refs_json,
@@ -154,13 +182,17 @@ def _claims(conn, args):
             cid,
             text,
             state,
-            json.dumps([g.without_quote(r) for r in checked]),
-            str(args.get("section_target", ""))[:300],
+            json.dumps(saved_refs),
+            section,
             time.time_ns(),
         ),
     )
-    conn.execute("UPDATE ccfa_projects SET updated_at=? WHERE project_id=?", (time.time_ns(), ident))
-    return {"project_id": ident, "claim_id": cid, "state": state}
+    if library._has_table(conn,"workspace_project_sources"):
+        conn.executemany("INSERT OR IGNORE INTO workspace_project_sources VALUES(?,?,?)",
+                         ((ident,r["source_id"],r["digest"]) for r in checked))
+    revision = max(time.time_ns(),int(project["updated_at"])+1)
+    conn.execute("UPDATE ccfa_projects SET updated_at=? WHERE project_id=?", (revision, ident))
+    return {"project_id": ident, "claim_id": cid, "state": state, "revision":str(revision)}
 
 
 _MOVES = (
@@ -510,7 +542,7 @@ def _sync(conn, args):
                 raise ValueError("claims must be an array of at most 1000")
             for claim in claim_list:
                 if isinstance(claim, dict) and isinstance(claim.get("text"), str):
-                    _claims(conn, {**claim, "project_id": ident})
+                    _claims(conn, {**claim, "project_id": ident, "revision":str(_project(conn,ident)["updated_at"])})
         conn.execute("INSERT OR IGNORE INTO ccfa_workspace_documents(project_id) VALUES(?)", (ident,))
         if doc is not None:
             conn.execute(

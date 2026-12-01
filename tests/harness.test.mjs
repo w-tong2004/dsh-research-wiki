@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { apply } from '../index.mjs'
+import { createOperations } from '../ports/operations.mjs'
+import { createWorkerRuntime } from '../runtime-worker.mjs'
 
 // Exercise the registered tools and the real worker with a controlled model.
 // The adapter deliberately emits an unsupported claim so that the audit path is observable.
@@ -100,11 +101,9 @@ test('the native browser reads the local library and exposes paper discovery', a
     const fromChat = await tool('discover', { query: 'Recovery', limit: 2, build: false })
     assert.equal(fromChat.papers[0].digest, hit.digest)
     assert.equal((await request('remove', { source_id: 'A' })).ok, false)
-    const overview = await request('graph', { overview: true, limit: 1 })
-    assert.equal(overview.ok, true)
-    assert.equal(overview.value.total_sources, 1)
-    assert.ok(overview.value.nodes.some(node => node.type === 'source' && node.source_id === 'A'))
-    assert.equal((await request('graph', { output_path: join(folder, 'should-not-exist.html') })).ok, false)
+    const retired = await request('graph',{overview:true})
+    assert.equal(retired.value.replacement,'paper_relations')
+    assert.equal((await request('capabilities',{})).value.version,'1.0.0')
     assert.equal((await request('status', {})).value.counts.ready, 1)
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -149,7 +148,7 @@ test('Harness refuses failed trajectories before adding them to the library', as
   assert.deepEqual((await call('status', {}, 'wiki_query')).sources, [])
 })
 
-test('Harness model processing resumes locally and persists reviewed cross-paper differences', async () => {
+test('Harness model processing resumes locally without scheduling cross-paper scans', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'dsh-review-'))
   try {
     const db = join(folder, 'data.sqlite3'), counts = { extract: 0, audit: 0, compare: 0 }
@@ -175,46 +174,69 @@ test('Harness model processing resumes locally and persists reviewed cross-paper
     assert.ok((await call('search', { query: 'Extended description', include_raw: true })).raw_hits.length)
     const second = await call('import', { source_id: 'B', kind: 'paper', title: 'Paper B', content: 'Recovery decreased.' })
     assert.equal(second.processing_error, undefined)
-    assert.equal(second.processing.comparison_error, undefined)
-    assert.equal(second.processing.comparison.records[0].status, 'candidate')
-    const id = second.processing.comparison.records[0].disagreement_id
-    await call('alias', { operation: 'add', label_type: 'problem', alias: '恢复能力', canonical: 'Recovery' })
-    const report = await call('compare', { problem: '恢复能力' })
-    assert.equal(report.source_count, 2)
-    assert.ok(report.entries.every(e => e.review_status === 'supported'))
-    assert.ok(report.entries.every(e => !e.claim.includes('60%')))
-    const page = await call('page', { page_type: 'problem', name: '恢复能力' })
-    assert.equal(page.disagreements[0].disagreement_id, id)
-    await call('analyze', { problem: 'Recovery' })
-    assert.equal((await call('disagreement', { operation: 'list' })).disagreements.length, 1)
-    await call('import', { source_id: 'A', content: 'Updated. Needs re-extraction.', extract: false })
-    assert.equal((await call('disagreement', { operation: 'read', disagreement_id: id })).effective_status, 'needs_review')
+    assert.equal(second.processing.comparison,undefined)
+    assert.equal(counts.compare,0)
+    assert.deepEqual((await call('disagreement',{operation:'list'})).disagreements,[])
+    const beforeUpdate=await call('read',{source_id:'A'})
+    await assert.rejects(call('import',{source_id:'A',content:'Unconditional update',extract:false}),/expected_digest/)
+    await call('import', { source_id: 'A', expected_digest:beforeUpdate.digest, content: 'Updated. Needs re-extraction.', extract: false })
     assert.ok((await call('page', { page_type: 'source', name: 'A' })).pending_update)
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
 })
 
-test('a background scan compares different labels and saves the comparison conditions', async t => {
-  const folder = await mkdtemp(join(tmpdir(), 'dsh-auto-scan-'))
-  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }))
-  const call = mount(folder, join(folder, 'library.sqlite3'), { extract: 0, audit: 0, compare: 0 })
-  await call('import', { source_id: 'A', title: 'Cross-label A', kind: 'paper', content: 'Recovery increased.', analyze_on_publish: false })
-  await call('import', { source_id: 'B', title: 'Cross-label B', kind: 'paper', content: 'Recovery decreased.', analyze_on_publish: false })
-  assert.equal((await call('compare', { problem: 'Recovery with retrieval' })).source_count, 1)
-  assert.equal((await call('disagreement', { operation: 'list' })).disagreements.length, 0)
-  assert.equal((await call('scan_disagreements', {})).operation, 'scan')
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const report = await call('disagreement', { operation: 'list' })
-    if (report.disagreements.length) {
-      assert.equal(report.disagreements.length, 1)
-      const result = await call('disagreement', { operation: 'read', disagreement_id: report.disagreements[0].disagreement_id })
-      assert.equal(result.effective_status, 'candidate')
-      assert.equal(result.conditions.budget.assessment, 'match')
-      assert.equal(result.entries.length, 2)
-      return
-    }
-    await delay(50)
+test('retired scan directs callers to a project comparison without scheduling a job', async t => {
+  const folder = await mkdtemp(join(tmpdir(),'wiki-retired-'))
+  t.after(()=>rm(folder,{recursive:true,force:true}))
+  const call=mount(folder,join(folder,'library.sqlite3'),{})
+  assert.equal((await call('scan_disagreements',{},'wiki_jobs')).replacement,'project_compare')
+})
+
+test('DSH and portable clients share project revisions, selected evidence and exports', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'wiki-v1-shared-'))
+  const db = join(folder, 'test.sqlite3')
+  const peer = createWorkerRuntime({db})
+  t.after(async () => {
+    await peer.dispose()
+    await rm(folder,{recursive:true,force:true,maxRetries:4,retryDelay:100})
+  })
+  const portable = createOperations({runtime:peer})
+  const call = mount(folder, db, {extract:0,audit:0,compare:0})
+  const project_id = 'recovery'
+  const cap = await call('capabilities',{},'wiki_query')
+  assert.deepEqual(await portable('wiki_query',{action:'capabilities'}),cap)
+  const workerContract=await peer.run('capabilities',{})
+  for (const key of ['schema_version','protocol_version','index_format']) assert.equal(cap[key],workerContract[key])
+  const native = await call('ccfa_project',{project_id,title:'恢复研究'},'wiki_ccfa')
+  const a = await call('import',{source_id:'A',title:'Paper A',kind:'paper',content:'Recovery increased.'},'wiki_ingest')
+  const b = await call('import',{source_id:'B',title:'Paper B',kind:'paper',content:'Recovery decreased.'},'wiki_ingest')
+  const linked = await portable('wiki_ccfa',{action:'project_link',
+    args:{project_id,source_id:a.source_id,digest:a.digest,revision:native.revision}})
+  await assert.rejects(call('project_link',{project_id,source_id:b.source_id,digest:b.digest,revision:native.revision},'wiki_ccfa'),/reload|changed/i)
+  await call('project_link',{project_id,source_id:b.source_id,digest:b.digest,revision:linked.revision},'wiki_ccfa')
+  const args={project_id,source_ids:['A','B']}
+  const table=await portable('wiki_query',{action:'project_compare',args})
+  assert.equal(table.rows.length,2)
+  for(const row of table.rows) {
+    const {source_id,digest,start,end,quote}=row.evidence
+    const source=await call('read',{source_id,digest,offset:start,limit:end-start},'wiki_query')
+    assert.equal(source.content,quote)
   }
-  assert.fail('Scan did not save the result pair')
+  const csv=await call('project_export',{...args,format:'csv'},'wiki_query')
+  assert.ok(csv.content.includes('Recovery decreased.'))
+  assert.equal((await portable('wiki_query',{action:'search_v1',args:{query:'Recovery',scope:'paper',topic_id:project_id,mode:'keyword'}})).hits.length>0,true)
+  const ledger=await call('ccfa_claim',{project_id},'wiki_query')
+  const anchor=table.rows.find(r=>r.source_id===a.source_id).evidence
+  await call('ccfa_claim',{project_id,revision:ledger.revision,text:'The task population restricts this comparison.',state:'proposed',
+    refs:[{source_id:anchor.source_id,digest:anchor.digest,start:anchor.start,end:anchor.end,relation:'limits'}]},'wiki_ccfa')
+  const next=await portable('wiki_ingest',{action:'import',args:{source_id:'A',expected_digest:a.digest,title:'Paper A',kind:'paper',content:'Revised data.'}})
+  const old=await portable('wiki_query',{action:'project_materials',args:{project_id}})
+  assert.equal(old.items.find(i=>i.source_id==='A').digest,a.digest)
+  await call('project_link',{project_id,source_id:'A',digest:next.digest,revision:old.revision},'wiki_ccfa')
+  const saved=await portable('wiki_query',{action:'ccfa_claim',args:{project_id}})
+  assert.equal(saved.items[0].refs[0].digest,a.digest)
+  assert.equal(saved.items[0].refs[0].relation,'limits')
+  const oldText=await portable('wiki_query',{action:'read',args:{source_id:'A',digest:anchor.digest,offset:anchor.start,limit:anchor.end-anchor.start}})
+  assert.equal(oldText.content,anchor.quote)
 })

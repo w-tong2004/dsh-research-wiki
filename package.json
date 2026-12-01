@@ -1,10 +1,11 @@
 {
   "name": "dsh-research-wiki",
-  "version": "0.12.0",
+  "version": "1.0.0",
   "description": "A local, source-grounded research wiki for DeepSeek Harness",
   "type": "module",
   "main": "./index.mjs",
   "scripts": {
+    "release": "python scripts/release.py",
     "build:client": "node scripts/build-client.mjs",
     "prepack": "npm run build:client"
   },
@@ -15,6 +16,8 @@
   },
   "files": [
     "index.mjs",
+    "capabilities.mjs",
+    "background-index.mjs",
     "processor.mjs",
     "runtime-worker.mjs",
     "zotero-link.mjs",
@@ -24,8 +27,8 @@
     "client/index.js",
     "THIRD-PARTY-NOTICES.txt",
     "worker.py",
-    "graph.html",
-    "store/*.py"
+    "store/*.py",
+    "docs/shared-library.md"
   ],
   "engines": {
     "dsh": ">=0.2.2-rc.5 <0.2.3",

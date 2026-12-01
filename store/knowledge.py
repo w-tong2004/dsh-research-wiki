@@ -516,15 +516,13 @@ def _entry_key(item: dict) -> tuple[str, str, int]:
     return (item['source_id'], item['digest'], item['ordinal'])
 
 
-def attach_disagreements(conn: sqlite3.Connection, result: dict, *, graph: bool = False, entry_keys=()) -> dict:
-    """Attach a claim's exact, current-snapshot disagreement links to a graph or page."""
+def attach_disagreements(conn: sqlite3.Connection, result: dict, *, entry_keys=()) -> dict:
+    """Attach a claim's exact, current-snapshot disagreement links to a page."""
     from . import library
 
-    graph_entries = {_entry_key(node): node['id'] for node in result['nodes'] if node['type'] == 'entry'} if graph else {}
-    keys = set(graph_entries if graph else entry_keys)
+    keys = set(entry_keys)
     attachments = []
-    if not graph:
-        result['disagreements'] = attachments
+    result['disagreements'] = attachments
     if not keys or not _has_table(conn, 'wiki_disagreement_references'):
         return result
 
@@ -541,13 +539,7 @@ def attach_disagreements(conn: sqlite3.Connection, result: dict, *, graph: bool 
         if not linked:
             continue
         detail = _attachment(record, references)
-        if graph:
-            node_id = f'disagreement:{disagreement_id}'
-            result['nodes'].append({**detail, 'type': 'disagreement', 'id': node_id, 'label': record['title']})
-            result['edges'].extend({'source': graph_entries[key], 'target': node_id,
-                                    'type': 'has_disagreement', 'support_count': 1} for key in sorted(linked))
-        else:
-            attachments.append(detail)
+        attachments.append(detail)
 
     if attachments:
         markdown = ['\n## 关联分歧', '']

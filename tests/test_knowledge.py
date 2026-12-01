@@ -35,9 +35,6 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(library.compare(self.db, 'Memory Retrieval', '向量检索')['source_count'], 2)
         self.assertEqual(library.page(self.db, 'problem', '记忆检索')['entry_count'], 2)
         self.assertEqual(library.page(self.db, 'method', 'Vector Search')['entry_count'], 2)
-        graph = library.graph(self.db)
-        self.assertEqual([node['label'] for node in graph['nodes'] if node['type'] == 'problem'], ['记忆检索'])
-        self.assertEqual([node['label'] for node in graph['nodes'] if node['type'] == 'method'], ['向量检索'])
 
         self.assertTrue(knowledge.remove_alias(self.db, 'problem', 'memory retrieval')['removed'])
         self.assertEqual(library.compare(self.db, '记忆检索')['source_count'], 1)
@@ -104,9 +101,6 @@ class KnowledgeTests(unittest.TestCase):
         page = library.page(self.db, 'problem', 'memory retrieval')
         self.assertEqual(page['disagreements'][0]['disagreement_id'], ident)
         self.assertIn('关联分歧', page['markdown'])
-        graph = library.graph(self.db)
-        self.assertEqual([n['disagreement_id'] for n in graph['nodes'] if n['type'] == 'disagreement'], [ident])
-        self.assertEqual(len([e for e in graph['edges'] if e['type'] == 'has_disagreement']), 2)
 
         dispatch({'db': self.db, 'action': 'import', 'args': {
             'source_id': 'paper-b', 'kind': 'paper', 'title': 'paper-b', 'content': 'A corrected report is pending.',
@@ -149,10 +143,6 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(stale['entries'][0]['issue'], 'entry_changed')
         self.assertIsNone(stale['entries'][0]['entry'])
         self.assertEqual(library.page(self.db, 'source', 'paper-a')['disagreements'], [])
-        graph = library.graph(self.db)
-        edges = [edge for edge in graph['edges'] if edge['type'] == 'has_disagreement']
-        self.assertEqual(len(edges), 1)
-        self.assertTrue(edges[0]['source'].startswith('entry:paper-b:'))
 
     def test_later_adverse_review_requires_reassessment_without_losing_the_exact_reference(self):
         first = self.publish('paper-a', 'memory retrieval', 'vector search', 'Reported an improvement.', direction='positive')

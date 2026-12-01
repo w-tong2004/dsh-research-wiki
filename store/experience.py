@@ -26,6 +26,13 @@ def ensure_schema(conn):
         exp_id TEXT REFERENCES agent_experiences(exp_id) ON DELETE CASCADE, event_id TEXT NOT NULL, outcome TEXT NOT NULL,
         receipt TEXT NOT NULL, source_id TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(exp_id,event_id),
         UNIQUE(exp_id,receipt))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS workspace_experience_policy(
+        exp_id TEXT PRIMARY KEY REFERENCES agent_experiences(exp_id) ON DELETE CASCADE,
+        failure_boundary TEXT NOT NULL DEFAULT '', inactive INTEGER NOT NULL DEFAULT 0 CHECK(inactive IN (0,1)))""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS workspace_external_feedback(
+        exp_id TEXT NOT NULL REFERENCES agent_experiences(exp_id) ON DELETE CASCADE, event_id TEXT NOT NULL,
+        external_run_id TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+        PRIMARY KEY(exp_id,event_id), UNIQUE(exp_id,external_run_id))""")
 
     for table, fields in (
         ("wiki_experience_support", {"body_json": "TEXT", "page": "INTEGER"}),
@@ -60,13 +67,27 @@ def ensure_schema(conn):
         WHERE exp_id=OLD.exp_id; END""")
 
 
-def _card(row):
+def _policy(conn, row):
+    if library._has_table(conn, "workspace_experience_policy"):
+        policy = conn.execute(
+            "SELECT failure_boundary,inactive FROM workspace_experience_policy WHERE exp_id=?",
+            (row["exp_id"],),
+        ).fetchone()
+        if policy is not None:
+            return policy["failure_boundary"], bool(policy["inactive"])
+    return "", False
+
+
+def _card(row, boundary="", inactive=False):
     return {
         "exp_id": row["exp_id"],
         "uri": f"wiki://{row['exp_kind']}/{row['exp_id']}",
         "kind": row["exp_kind"],
         "title": row["title"],
         "trigger": row["trigger_or_error"],
+        "revision": str(row["updated_at"]),
+        "status": "inactive" if inactive else row["status"],
+        "failure_boundary": boundary,
     }
 
 
@@ -77,14 +98,14 @@ def _distill(conn, args):
     content = row["content"]
     start = library._integer(args.get("start", 0), "start", 0, len(content) - 1)
     end = library._integer(args.get("end", len(content)), "end", start + 1, len(content))
-    trace = trajectory.fold(content, start, end)
+    trace = trajectory.accepted(content, start, end)
     outcome, trigger, steps, result = (trace[k] for k in ("outcome", "trigger", "steps", "result"))
     scope = {"source_id": row["source_id"], "digest": row["digest"]}
     spans = [g.anchor(conn, {**scope, "start": s, "end": min(e, s + 16384)}) for s, e in trace["ranges"]]
     ref = g.anchor(conn, {**scope, "start": start, "end": end}) if end - start <= 16384 else spans[-1]
     if args.get("outcome", outcome) != outcome:
         raise ValueError("Declared outcome conflicts with the selected evidence")
-    kind = "skill" if outcome == "success" else "lesson"
+    kind = "skill"
     trigger = g.string(args.get("trigger", trigger[:500]), "trigger")
     if "trigger" in args and not any(
         trigger in observed for observed in (trace["trigger"], *trace["steps"], trace["result"])
@@ -100,15 +121,7 @@ def _distill(conn, args):
         "outcome": outcome,
         "trace_refs": [g.without_quote(s) for s in spans],
     }
-    if kind == "skill":
-        body["verification_rule"] = result[:350]
-    else:
-        body["error_signature"] = result[:350]
-        for field in ("failed_assumption", "recovery_recipe", "hard_constraint"):
-            if field in args:
-                body[field] = g.string(args[field], field, 500)
-                if not any(body[field] in s["quote"] for s in spans):
-                    raise ValueError(f"{field} must quote the selected trace")
+    body["verification_rule"] = result[:350]
 
     def fingerprint(s):
         return " ".join(s.casefold().split())
@@ -123,8 +136,7 @@ def _distill(conn, args):
     old = conn.execute("SELECT * FROM agent_experiences WHERE exp_id=?", (exp_id,)).fetchone()
     if old and old["status"] != "active":
         return {
-            **_card(old),
-            "status": old["status"],
+            **_card(old, *_policy(conn, old)),
             "superseded_by": old["superseded_by"],
             "changed": False,
         }
@@ -206,7 +218,7 @@ def _distill(conn, args):
                 break
     stored = conn.execute("SELECT * FROM agent_experiences WHERE exp_id=?", (exp_id,)).fetchone()
     return {
-        **_card(stored),
+        **_card(stored, *_policy(conn, stored)),
         "changed": bool(added),
         "support_count": stored["support_count"],
         "source": g.without_quote(ref),
@@ -219,20 +231,45 @@ def _list(conn, args):
     query = args.get("query", "")
     if not isinstance(query, str):
         raise ValueError("query must be text")
+    include_inactive = args.get("include_inactive", False)
+    if not isinstance(include_inactive, bool):
+        raise ValueError("include_inactive must be a boolean")
+    policy = (
+        "workspace_experience_policy"
+        if library._has_table(conn, "workspace_experience_policy")
+        else "(SELECT NULL exp_id,'' failure_boundary,0 inactive)"
+    )
+    external = (
+        "workspace_external_feedback"
+        if library._has_table(conn, "workspace_external_feedback")
+        else "(SELECT NULL exp_id)"
+    )
     rows = conn.execute(
-        """SELECT e.*,count(f.outcome) AS uses,coalesce(sum(f.outcome='success'),0) AS wins
+        f"""SELECT e.*,count(f.outcome)+coalesce(x.failures,0) AS uses,coalesce(sum(f.outcome='success'),0) AS wins,
+                    coalesce(x.failures,0) AS external_failures,coalesce(p.failure_boundary,'') AS boundary,coalesce(p.inactive,0) AS inactive
              FROM agent_experiences e JOIN sources s ON s.source_id=e.source_id AND s.digest=e.digest
+             LEFT JOIN {policy} p ON p.exp_id=e.exp_id
+             LEFT JOIN (SELECT exp_id,count(*) AS failures FROM {external} GROUP BY exp_id) x ON x.exp_id=e.exp_id
              LEFT JOIN (SELECT f.* FROM wiki_experience_feedback f JOIN sources s ON s.source_id=f.source_id AND s.digest=f.digest) f
-               ON f.exp_id=e.exp_id WHERE e.status='active' AND instr(lower(e.title||' '||e.trigger_or_error||' '||e.body_json),lower(?))>0
+               ON f.exp_id=e.exp_id WHERE e.exp_kind='skill' AND ((e.status='active' AND coalesce(p.inactive,0)=0) OR (? AND p.inactive=1))
+               AND instr(lower(e.title||' '||e.trigger_or_error||' '||e.body_json||' '||coalesce(p.failure_boundary,'')),lower(?))>0
              GROUP BY e.exp_id""",
-        (query,),
+        (include_inactive, query),
     ).fetchall()
     total = sum(r["uses"] for r in rows)
     items = []
     for row in rows:
         uses, wins = row["uses"], row["wins"]
         score = (1 + wins) / (2 + uses) + math.sqrt(2 * math.log(2 + total) / (1 + uses))
-        items.append({**_card(row), "outcomes": uses, "successes": wins, "ucb": round(score, 5)})
+        items.append(
+            {
+                **_card(row, row["boundary"], row["inactive"]),
+                "outcomes": uses,
+                "successes": wins,
+                "external_failures": row["external_failures"],
+                "ucb": round(score, 5),
+            }
+        )
     items.sort(key=lambda item: (-item["ucb"], item["exp_id"]))
     return {"items": items[:limit], "total": len(items)}
 
@@ -246,10 +283,29 @@ def _resolve(conn, args):
     row = conn.execute(
         "SELECT * FROM agent_experiences WHERE exp_kind=? AND exp_id=?", (kind, exp_id)
     ).fetchone()
-    if not row or row["status"] != "active" or library.source_stale(conn, row["source_id"], row["digest"]):
+    if (
+        not row
+        or row["exp_kind"] != "skill"
+        or row["status"] != "active"
+        or _policy(conn, row)[1]
+        or library.source_stale(conn, row["source_id"], row["digest"])
+    ):
         raise ValueError("Experience is missing, superseded, or its source has changed")
     level = args.get("level", "L1")
-    result = _card(row)
+    result = _card(row, *_policy(conn, row))
+    uses, wins = conn.execute(
+        """SELECT count(*),coalesce(sum(f.outcome='success'),0) FROM wiki_experience_feedback f
+        JOIN sources s ON s.source_id=f.source_id AND s.digest=f.digest WHERE f.exp_id=?""",
+        (exp_id,),
+    ).fetchone()
+    outside = (
+        conn.execute("SELECT count(*) FROM workspace_external_feedback WHERE exp_id=?", (exp_id,)).fetchone()[
+            0
+        ]
+        if library._has_table(conn, "workspace_external_feedback")
+        else 0
+    )
+    result.update(outcomes=uses + outside, successes=wins, external_failures=outside)
     body = json.loads(row["body_json"])
     trace_refs = body.pop("trace_refs", [])
     if level in ("L1", "L2"):
@@ -259,17 +315,128 @@ def _resolve(conn, args):
             conn, {**dict(row), "start": row["evidence_start"], "end": row["evidence_end"]}
         )
         result["trace"] = [g.anchor(conn, r) for r in trace_refs]
+        result["external_feedback"] = (
+            [
+                dict(r)
+                for r in conn.execute(
+                    """SELECT event_id,external_run_id,reason,created_at
+            FROM workspace_external_feedback WHERE exp_id=? ORDER BY created_at DESC LIMIT 50""",
+                    (exp_id,),
+                )
+            ]
+            if library._has_table(conn, "workspace_external_feedback")
+            else []
+        )
     if level not in ("L0", "L1", "L2"):
         raise ValueError("level must be L0, L1, or L2")
     return result
+
+
+def _update(conn, args):
+    exp_id = g.string(args.get("exp_id"), "exp_id")
+    revision = g.string(args.get("revision"), "revision", 64)
+    row = conn.execute(
+        "SELECT * FROM agent_experiences WHERE exp_id=? AND exp_kind='skill'", (exp_id,)
+    ).fetchone()
+    if row is None or library.source_stale(conn, row["source_id"], row["digest"]):
+        raise ValueError("Experience is missing or stale")
+    boundary, inactive = _policy(conn, row)
+    if row["status"] != "active" and not inactive:
+        raise ValueError("Superseded or quarantined experience cannot be edited")
+    if revision != str(row["updated_at"]):
+        raise ValueError("Experience changed; reload its revision")
+    if "failure_boundary" not in args and not args.get("deactivate"):
+        raise ValueError("Select a failure boundary or deactivate the experience")
+    deactivate = args.get("deactivate", False)
+    new_boundary = args.get("failure_boundary", boundary)
+    if not isinstance(deactivate, bool) or not isinstance(new_boundary, str) or len(new_boundary) > 2000:
+        raise ValueError("Invalid experience update; the boundary must be text of at most 2000 characters")
+    new_boundary = new_boundary.strip()
+    new_inactive = inactive or deactivate
+    changed = (new_boundary, new_inactive) != (boundary, inactive)
+    if changed:
+        conn.execute(
+            """INSERT INTO workspace_experience_policy VALUES(?,?,?)
+            ON CONFLICT(exp_id) DO UPDATE SET failure_boundary=excluded.failure_boundary,inactive=excluded.inactive""",
+            (exp_id, new_boundary, int(new_inactive)),
+        )
+        conn.execute(
+            "UPDATE agent_experiences SET updated_at=?,status=? WHERE exp_id=?",
+            (max(time.time_ns(), int(revision) + 1), "superseded" if new_inactive else "active", exp_id),
+        )
+        row = conn.execute("SELECT * FROM agent_experiences WHERE exp_id=?", (exp_id,)).fetchone()
+    return {**_card(row, new_boundary, new_inactive), "changed": changed}
+
+
+def _external_feedback(conn, args, row, event):
+    if args.get("outcome") != "failure" or any(
+        k in args for k in ("source_id", "digest", "start", "end", "ordinal", "receipt")
+    ):
+        raise ValueError("External failure feedback takes an independent run ID and no source evidence")
+    run = g.string(args.get("external_run_id"), "external_run_id", 512)
+    reason = args.get("reason", "")
+    if (
+        any(c.isspace() or ord(c) < 32 for c in run)
+        or not isinstance(reason, str)
+        or len(reason) > 500
+        or len(reason.splitlines()) > 1
+    ):
+        raise ValueError("Supply one external run identifier and an optional short, single-line reason")
+    exp_id = row["exp_id"]
+    if (
+        run == row["source_id"]
+        or conn.execute(
+            "SELECT 1 FROM wiki_experience_support WHERE exp_id=? AND source_id=?", (exp_id, run)
+        ).fetchone()
+    ):
+        raise ValueError("Reuse feedback needs an independent external run")
+    if conn.execute(
+        "SELECT 1 FROM wiki_experience_feedback WHERE exp_id=? AND event_id=?", (exp_id, event)
+    ).fetchone():
+        raise ValueError("Feedback event already recorded with source evidence")
+    previous = conn.execute(
+        """SELECT * FROM workspace_external_feedback
+        WHERE exp_id=? AND (event_id=? OR external_run_id=?)""",
+        (exp_id, event, run),
+    ).fetchall()
+    if previous:
+        if (
+            len(previous) != 1
+            or previous[0]["external_run_id"] != run
+            or previous[0]["reason"] != reason.strip()
+        ):
+            raise ValueError("External feedback event already recorded with a different run or reason")
+        return {"exp_id": exp_id, "recorded": False, "evidence_type": "external_run", "external_run_id": run}
+    now = max(time.time_ns(), row["updated_at"] + 1)
+    conn.execute(
+        "INSERT INTO workspace_external_feedback VALUES(?,?,?,?,?)", (exp_id, event, run, reason.strip(), now)
+    )
+    conn.execute(
+        "UPDATE agent_experiences SET retrievals=retrievals+1,updated_at=? WHERE exp_id=?", (now, exp_id)
+    )
+    return {"exp_id": exp_id, "recorded": True, "evidence_type": "external_run", "external_run_id": run}
 
 
 def _feedback(conn, args):
     exp_id = g.string(args.get("exp_id"), "exp_id")
     event = g.string(args.get("event_id"), "event_id", 180)
     row = conn.execute("SELECT * FROM agent_experiences WHERE exp_id=?", (exp_id,)).fetchone()
-    if not row or row["status"] != "active" or library.source_stale(conn, row["source_id"], row["digest"]):
+    if (
+        not row
+        or row["exp_kind"] != "skill"
+        or row["status"] != "active"
+        or library.source_stale(conn, row["source_id"], row["digest"])
+    ):
         raise ValueError("Experience is missing, superseded, or stale")
+    if "external_run_id" in args:
+        return _external_feedback(conn, args, row, event)
+    if (
+        "reason" in args
+        or conn.execute(
+            "SELECT 1 FROM workspace_external_feedback WHERE exp_id=? AND event_id=?", (exp_id, event)
+        ).fetchone()
+    ):
+        raise ValueError("Source feedback cannot overwrite an external report")
     ref = g.anchor(conn, args)
     overlap = conn.execute(
         """SELECT 1 FROM wiki_experience_support WHERE exp_id=? AND source_id=? AND digest=?
@@ -335,11 +502,14 @@ def dispatch(db, action, args):
         "experience_feedback": _feedback,
         "experience_list": _list,
         "experience_resolve": _resolve,
+        "experience_update": _update,
     }
     if action not in ops:
         raise ValueError("Unknown experience action")
-    write = action in ("experience_distill", "experience_feedback")
+    write = action in ("experience_distill", "experience_feedback", "experience_update")
     with library._connection(db, write=write) as conn:
+        if conn and conn.execute("PRAGMA user_version").fetchone()[0] in (1, 2):
+            raise ValueError("Migrate this legacy library to validate experience admission before reuse")
         if conn and write:
             ensure_schema(conn)
         if not conn or not library._has_table(conn, "agent_experiences"):

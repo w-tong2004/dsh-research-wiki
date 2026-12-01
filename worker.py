@@ -10,12 +10,23 @@ import sys
 import tempfile
 
 from collections import deque
-from time import monotonic
-from store import cancellation, files, knowledge, library
+from time import monotonic, time_ns
+from store import cancellation, deployment, files, knowledge, library
 
 
 SUPPORTED = {".pdf", ".md", ".markdown", ".txt"}
 TYPES = {"paper", "chat", "note", "trajectory", "exemplar"}
+
+
+# Retired actions stay recognizable for old clients, without loading their engines.
+RETIRED_ACTIONS = {
+    **dict.fromkeys(("graph", "graph_hierarchy", "graph_neighbors", "graph_edge_evidence", "paths",
+                     "communities", "paper_lineage"), "paper_relations"),
+    **dict.fromkeys(("paper_matrix", "scan_disagreements", "analyze", "scan_next", "scan_commit", "disagreement_candidates",
+                     "disagreement_targets", "disagreement_overview", "disagreement_finish"), "project_compare"),
+    **dict.fromkeys(("ontology_align", "ontology_rebuild", "ontology_suggest"), "list_aliases"),
+    "compile_wiki": "project_export", "wiki_lint": "project_materials",
+}
 
 
 def text_arg(value, name):
@@ -84,6 +95,7 @@ def ingest_result(meta, change, warnings=None):
 
 def import_file(db, args, *, from_sync=False):
     path = absolute(args["path"], "path").resolve(strict=True)
+    started_at = time_ns()
     if not path.is_file() or path.suffix.lower() not in SUPPORTED:
         raise ValueError("Expected a PDF, Markdown or TXT file")
     key = os.path.normcase(str(path))
@@ -124,12 +136,23 @@ def import_file(db, args, *, from_sync=False):
                 return {**existing, "path": str(path)}
             snapshot.seek(0)
             if path.suffix.lower() == ".pdf":
-                document = pdf_text(snapshot)
+                from store import import_issues
+                try:
+                    document = pdf_text(snapshot)
+                except ValueError as error:
+                    if "no extractable text" in str(error).lower():
+                        check_unchanged()
+                        import_issues.record(db, path, started_at, "未提取到原文。完成 OCR 后重新导入此文件。")
+                    raise
             else:
                 body = snapshot.read().decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
                 document = (body, [], None)
             check_unchanged()
-            return {**files.register(*params, document=document), "path": str(path)}
+            result = {**files.register(*params, document=document), "path": str(path)}
+            if path.suffix.lower() == ".pdf":
+                missing_pages = [warning for warning in document[1] if warning.startswith("PDF pages without extractable text:")]
+                import_issues.record(db, path, started_at, " ".join(missing_pages))
+            return result
 
 
 def import_source(db, args, *, create_or_replay=False):
@@ -237,25 +260,6 @@ def sync(db, args):
             "next_cursor": next_cursor, "next_offset": offset + limit if more else None}
 
 
-def export_graph(data, output_path):
-    target = absolute(output_path, "output_path")
-    if target.suffix.lower() != ".html" or not target.parent.is_dir():
-        raise ValueError("Choose a new .html file in an existing directory")
-    template = Path(__file__).with_name("graph.html").read_text(encoding="utf-8")
-    payload = json.dumps(data, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    # Publish the complete file atomically without replacing a user file.
-    scratch = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as handle:
-            scratch = Path(handle.name)
-            handle.write(template.replace("__WIKI_GRAPH_DATA__", payload))
-        os.link(scratch, target)
-    finally:
-        if scratch:
-            scratch.unlink(missing_ok=True)
-    return str(target)
-
-
 def search_library(db, query, limit=12, include_raw=False, include_titles=False):
     result = library.search(db, query, limit, include_titles=include_titles)
     if not include_raw:
@@ -265,40 +269,57 @@ def search_library(db, query, limit=12, include_raw=False, include_titles=False)
 
 
 def dispatch(request):
-    db = str(absolute(request["db"], "db"))
+    path = deployment.resolved(absolute(request["db"], "db"))
+    db = str(path)
     action, args = request["action"], request.get("args", {})
     if not isinstance(args, dict):
         raise ValueError("args must be an object")
+    if action in RETIRED_ACTIONS:
+        return {"retired": True, "action": action, "replacement": RETIRED_ACTIONS[action],
+                "protocol_version": 1}
+    deployment.check_request(path, action, args)
+    if action in {"task_enqueue_index", "task_claim", "task_renew", "task_finish", "task_status", "index_task_batch",
+                  "extraction_claim", "extraction_renew", "extraction_finish"}:
+        from store import task_lease
+        return task_lease.dispatch(db, action, args)
+    if action in {"checkpoint", "finalize", "commit"}:
+        from store import task_lease
+        fields = dict(args)
+        with task_lease.credential(fields.pop("lease_token", None)):
+            return getattr(library, action)(db, **fields)
+    if action == "capabilities":
+        from store.search_index import FORMAT
+        return {"version": "1.0.0", "protocol_version": 1, "schema_version": library._SCHEMA_VERSION,
+                "index_format": FORMAT, "navigation": ["search", "projects", "experience"],
+                "retired_actions": sorted(RETIRED_ACTIONS)}
+    if action.startswith(("project_", "archive_")):
+        from store import workspace
+        return workspace.dispatch(db, action, args)
+    if action in {"source_export", "experience_export"}:
+        from store import selected_export
+        return getattr(selected_export, action)(db, **args)
     if action.startswith("experience_"):
         from store import experience
         return experience.dispatch(db, action, args)
     if action.startswith("ccfa_"):
         from store import ccfa_builtin
         return ccfa_builtin.dispatch(db, action, args)
-    if action == "hybrid_search":
-        from store.semantic import search
-        return search(db, **args)
+    if action in {"search_v1", "hybrid_search", "discover", "search"}:
+        from store import search_v1
+        if action == "search_v1":
+            return search_v1.search(db, **args)
+        if action == "discover":
+            return search_v1.discover(db, args["query"], args.get("limit", 12))
+        if action == "search":
+            legacy = search_library(db, args["query"], args.get("limit", 12),
+                                    args.get("include_raw", False), args.get("include_titles", False))
+            return {**legacy, **search_v1.search(db, args["query"], args.get("limit", 12), mode="keyword")}
+        return search_v1.search(db, args["query"], args.get("limit", 12), source_id=args.get("source_id"))
     if action == "sections":
         from store.pdf_ast import sections
         return sections(db, **args)
-    if action == "paths":
-        from store.graph_search import search
-        return search(db, **args)
-    if action == "vocabulary" and "query" in args:
-        from store.ontology import vocabulary
-        return vocabulary(db, **args)
-    if action == "communities":
-        from store.ontology import communities
-        return communities(db, **args)
-    if action == "ontology_align":
-        from store.ontology import align
-        return align(db, **args)
-    if action in {"ontology_suggest", "ontology_rebuild"}:
-        from store import ontology
-        return (ontology.suggest if action == "ontology_suggest" else ontology.rebuild)(db, **args)
-    if action in {"compile_wiki", "wiki_lint"}:
-        from store import wiki_compiler
-        return (wiki_compiler.compile_wiki if action == "compile_wiki" else wiki_compiler.lint)(db, **args)
+    if action == "vocabulary":
+        return knowledge.vocabulary(db, limit=args.get("limit", 40))
     if action == "prepare_candidates":
         from store.extraction import prepare_candidates
         return prepare_candidates(**args)
@@ -308,58 +329,28 @@ def dispatch(request):
         return import_source(db, args, create_or_replay=True)
     if action == "sync":
         return sync(db, args)
-    if action == "discover":
-        from store.semantic import discover
-        return discover(db, **args)
-    if action in {"index_status", "job_status"}:
-        from store import embedding, hybrid_index
+    if action in {"index_status", "job_status", "index_batch", "build_index", "rollback_index"}:
+        from store import search_v1
+        if action in {"index_batch", "build_index"}:
+            return search_v1.build_index(db, **args)
+        if action == "rollback_index":
+            return search_v1.rollback_index(db)
+        index = search_v1.index_status(db)
+        if action == "index_status":
+            return index
+        from store import batch
         with library._connection(db) as conn:
-            index = hybrid_index.coverage(conn, hybrid_index._model_key(embedding.default_model_id(), 1024))
-            if action == "index_status":
-                return index
-            from store import auto_disagreements, batch
-            return {**batch.counts(conn), "index": index, "disagreement_scan": auto_disagreements.counts(conn)}
-    if action == "index_batch":
-        from store.semantic import build_hybrid_index
-        return build_hybrid_index(db)
+            from store import task_lease
+            return {**batch.counts(conn), "index": index, "background_tasks": task_lease.status(db)}
     if action in {"batch_overview", "batch_targets", "batch_failure"}:
         from store import batch
         operation = {"batch_overview": batch.overview, "batch_targets": batch.targets, "batch_failure": batch.record_failure}
         return operation[action](db, **args)
-    if action in {"disagreement_candidates", "disagreement_targets", "disagreement_overview", "disagreement_finish",
-                  "scan_next", "scan_commit"}:
-        from store import auto_disagreements
-        operations = {
-            "disagreement_candidates": auto_disagreements.candidates,
-            "disagreement_targets": auto_disagreements.targets,
-            "disagreement_overview": auto_disagreements.overview,
-            "disagreement_finish": auto_disagreements.finish,
-            "scan_next": auto_disagreements.scan_next,
-            "scan_commit": auto_disagreements.scan_commit,
-        }
-        return operations[action](db, **args)
     if action == "remove":
         return {"removed": library.remove(db, args["source_id"], expected_digest=args.get("expected_digest"))}
-    if action == "graph":
-        result = library.graph(db, args.get("query", ""), args.get("limit", 100), overview=args.get("overview", False))
-        if args.get("output_path"):
-            result["output_path"] = export_graph(result, args["output_path"])
-        return result
-    if action in {"graph_hierarchy", "graph_neighbors", "graph_edge_evidence"}:
-        from store import graph_ui
-        operations = {
-            "graph_hierarchy": graph_ui.hierarchy,
-            "graph_neighbors": graph_ui.neighbors,
-            "graph_edge_evidence": graph_ui.edge_evidence,
-        }
-        return operations[action](db, **args)
-    if action in {"paper_lineage", "paper_relations"}:
-        from store import paper_relations
-        operation = paper_relations.lineage if action == "paper_lineage" else paper_relations.relations
-        return operation(db, **args)
-    if action == "paper_matrix":
-        from store import paper_matrix
-        return paper_matrix.matrix(db, **args)
+    if action == "paper_relations":
+        from store.paper_relations import relations
+        return relations(db, **args)
     if action == "read":
         data = library.read_source(db, **args)
         if data is None:
@@ -371,9 +362,9 @@ def dispatch(request):
     if action == "status":
         return {"library_path": db, **library.status(db, **args)}
     handlers = {
-        "commit": library.commit, "compare": library.compare, "search": search_library, "page": library.page,
+        "compare": library.compare, "page": library.page,
         "discussion_notes": library.discussion_notes, "discussion_save": library.discussion_save,
-        "progress": library.progress, "checkpoint": library.checkpoint, "finalize": library.finalize,
+        "progress": library.progress,
         "review": library.review, "add_alias": knowledge.add_alias, "remove_alias": knowledge.remove_alias,
         "list_aliases": knowledge.list_aliases, "vocabulary": knowledge.vocabulary,
         "save_disagreement": knowledge.save_disagreement,

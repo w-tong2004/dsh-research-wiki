@@ -1,342 +1,332 @@
-"""End-to-end tests for multilevel hybrid retrieval, independent of network access."""
-
+"""Versioned read-only retrieval contracts, using isolated data and a deterministic encoder."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
-from importlib.util import find_spec
 from pathlib import Path
+import json
 import sqlite3
+import struct
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
-from threading import Event
 import unittest
 from unittest.mock import patch
 
-from store import (
-    cancellation,
-    embedding,
-    experience,
-    hybrid_index,
-    library,
-    retrieval,
-    semantic,
-    vector_search,
-)
+from store import cancellation, embedding, experience, library, search_index, search_v1, semantic
 
 
 class Encoder:
     dimension = 3
-    model_id = "test-bge-space"
+    model_id = "test-encoder/1"
 
-    def encode_hybrid(self, texts):
-        dense, sparse = [], []
+    def __init__(self, model=None, during_encode=None):
+        self.model_id = model or self.model_id
+        self.during_encode = during_encode
+        self.calls = []
+
+    def encode_passages(self, texts):
+        self.calls.extend(texts)
+        if self.during_encode:
+            callback, self.during_encode = self.during_encode, None
+            callback()
+        return self.encode_queries(texts)
+
+    def encode_queries(self, texts):
+        vectors = []
         for text in texts:
-            topic = 1 if "orbits" in text or "轨道" in text else 2
-            dense.append([0.1, float(topic == 1), float(topic == 2)])
-            sparse.append({topic: 2.0})
-        return dense, sparse
+            text = text.lower()
+            if "quasar" in text and "sodium" in text:
+                vectors.append([1.,1.,0.])
+            elif "quasar" in text or "天体" in text:
+                vectors.append([1., 0., 0.])
+            elif "sodium" in text or "电池" in text:
+                vectors.append([0., 1., 0.])
+            else:
+                vectors.append([0., 0., 1.])
+        return vectors
 
 
-class Reranker:
-    model_id = "test-cross-encoder"
-
-    def score(self, query, passages):
-        return [float("periodic" in text) for text in passages]
-
-
-class HybridIndexTests(unittest.TestCase):
+class SearchTest(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.db = str(Path(folder.name) / "isolated.sqlite3")
+        self.db = str(Path(folder.name)/"isolated.sqlite3")
         self.encoder = Encoder()
 
-    def put(self, sid, body, kind="paper"):
-        digest = sha256(body.encode()).hexdigest()
-        library.put(self.db, sid, kind, sid, body, digest)
+    def put(self, sid, text, *, kind="paper", title=None, ranges=None, old=None):
+        digest = sha256(text.encode()).hexdigest()
+        registration = {"path_key": self.db + sid + ".pdf", "stamp": digest} if ranges else None
+        library.put(self.db, sid, kind, title or sid, text, digest, file_info=registration,
+                    expected_digest=old, page_ranges=ranges)
         return digest
 
-    def build(self, size=2):
-        for _ in range(64):
-            report = semantic.build_hybrid_index(self.db, size, self.encoder)
-            self.assertLessEqual(report["indexed_this_call"], size)
-            if report["complete"]:
-                return report
+    def build(self, *, size=32, encoder=None, rebuild=False, **kwargs):
+        for i in range(300):
+            out = search_v1.build_index(self.db, encoder=encoder or self.encoder, batch_size=size,
+                                        rebuild=rebuild and i == 0, **kwargs)
+            self.assertLessEqual(out["indexed_this_call"], size)
+            if out["complete"]:
+                return out
         self.fail("Index did not converge")
 
-    @unittest.skipUnless(find_spec("numpy"), "memmap fallback requires NumPy")
-    def test_channels_rerank_and_source_revision_fences(self):
-        text = "The observed orbits are periodic."
-        digest = self.put("planet", text)
-        read = library.read_source(self.db, "planet")
-        library.checkpoint(
-            self.db,
-            "planet",
-            digest,
-            0,
-            read["end_offset"],
-            read["receipt"],
-            "orbits",
-            [{"claim": "periodic orbits", "evidence": text}],
+    def search(self, query, **kwargs):
+        return search_v1.search(self.db, query, encoder=self.encoder, **kwargs)
+
+    def test_empty_and_missing_index_read_is_side_effect_free(self):
+        self.assertEqual(self.search("w")["hits"], [])
+        self.assertFalse(Path(self.db).exists())
+        self.put("one", "Version X-37 is used.")
+        with patch.object(embedding, "get_encoder", side_effect=AssertionError("query loaded model")):
+            answer = search_v1.search(self.db, "X-37", mode="exact")
+            self.assertEqual(answer["hits"][0]["evidence_start"], 0)
+            self.assertEqual(answer["channels"], ["keyword"])
+            self.assertTrue(semantic.discover(self.db, "X-37", build=True)["papers"])
+        self.assertFalse(search_index.index_path(self.db).exists())
+
+    def test_page_anchors_cross_language_subsets_and_direct_exact_mode(self):
+        document = "Intro segment. A quasar with ID-Q731 observed."
+        start = document.index("A quasar")
+        self.put("science", document, ranges=[{"page": 1, "start": 0, "end": start},
+                                              {"page": 7, "start": start, "end": len(document)}])
+        self.put("battery", "Sodium can store energy.")
+        self.put("note", "quasar discussion", kind="note")
+        self.build(size=1)
+        hits = self.search("天体", scope="paper")["hits"]
+        self.assertEqual({h["source_id"] for h in hits}, {"science"})
+        hit = hits[0]
+        self.assertEqual(hit["evidence_page"], 7)
+        self.assertEqual(document[hit["evidence_start"]:hit["evidence_end"]], hit["evidence_quote"])
+        self.assertEqual(self.search("天体", scope="note")["hits"][0]["source_id"], "note")
+        self.assertEqual(self.search("id-q731", mode="exact")["hits"], [])
+        self.assertTrue(self.search("ID-Q731", mode="exact")["hits"])
+
+    def test_partial_index_and_alternate_model_do_not_leak_generations(self):
+        self.put("a", "quasar")
+        self.put("b", "Sodium")
+        first = search_v1.build_index(self.db, encoder=self.encoder, batch_size=1)
+        self.assertFalse(first["complete"])
+        self.assertIsNone(first["active_generation"])
+        self.assertFalse(self.search("天体")["semantic_available"])
+        self.assertTrue(self.search("quasar", mode="keyword")["hits"])
+        old = self.build()
+        next_encoder = Encoder("test-encoder/2")
+        newer = search_v1.build_index(self.db, encoder=next_encoder, batch_size=1)
+        self.assertEqual(newer["active_generation"], old["generation"])
+        self.assertFalse(search_v1.search(self.db, "天体", encoder=next_encoder)["semantic_available"])
+        self.assertTrue(self.search("天体")["hits"])
+        final = self.build(encoder=next_encoder)
+        self.assertNotEqual(final["generation"], old["generation"])
+        self.assertEqual(search_v1.rollback_index(self.db)["generation"], old["generation"])
+        self.assertTrue(self.search("天体")["hits"])
+
+    def test_incremental_updates_deletions_and_rollback_cannot_resurrect_stale_hits(self):
+        old = self.put("paper", "quasar extinct-tag")
+        self.put("other", "quasar unmodified")
+        self.build()
+        self.build(rebuild=True)
+        self.put("paper", "sodium new-tag", old=old)
+        self.assertNotIn("paper",[h["source_id"] for h in self.search("天体")["hits"]])
+        self.assertTrue(self.search("new-tag", mode="exact")["hits"])
+        rollback = search_v1.rollback_index(self.db)
+        self.assertTrue(rollback["requires_catch_up"])
+        self.assertEqual(rollback["mode"],"keyword-only")
+        self.assertFalse(self.search("天体")["hits"])
+        self.assertFalse(self.search("quasar")["semantic_available"])
+        self.assertTrue(self.search("quasar")["hits"])
+        self.build(size=1)
+        self.assertTrue(self.search("电池")["hits"])
+        library.remove(self.db, "paper")
+        self.assertNotIn("paper",[h["source_id"] for h in self.search("sodium")["hits"]])
+
+    def test_missing_sidecar_cannot_rollback_and_remains_uncreated(self):
+        self.put("paper","raw data")
+        with self.assertRaisesRegex(ValueError,"No previous search generation"):
+            search_v1.rollback_index(self.db)
+        self.assertFalse(search_index.index_path(self.db).exists())
+
+    def test_stale_encoding_during_update_is_dropped(self):
+        old = self.put("paper", "quasar")
+        enc = Encoder(during_encode=lambda: self.put("paper", "sodium", old=old))
+        first = search_v1.build_index(self.db, encoder=enc)
+        self.assertEqual(first["indexed_this_call"], 0)
+        self.assertFalse(first["complete"])
+        self.build()
+        self.assertFalse(self.search("天体")["hits"])
+
+    def test_competing_builders_publish_once_without_duplicate_chunks(self):
+        self.put("long", "quasar material " * 900)
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(self.build, size=1, encoder=Encoder()) for _ in range(2)]
+            answers = [f.result(20) for f in futures]
+        self.assertEqual(len({a["generation"] for a in answers}), 1)
+        self.assertTrue(search_v1.index_status(self.db)["complete"])
+        self.assertTrue(self.search("天体")["hits"])
+
+    def test_two_client_processes_can_resume_and_publish_the_same_sidecar(self):
+        self.put("z", "sodium on page. " * 2200)
+        code = (
+            "import sys\n"
+            "from store import search_index\n"
+            "from tests.test_hybrid_search import Encoder\n"
+            "for _ in range(100):\n"
+            " result = search_index.build_index(sys.argv[1], encoder=Encoder(), batch_size=2)\n"
+            " if result['complete']:\n"
+            "  print(result['generation'])\n"
+            "  break\n"
+            "else: raise RuntimeError('build did not finish')"
         )
-        library.finalize(self.db, "planet", digest)
-        self.put("notes", "A financial diary.", kind="note")
-        self.assertEqual(self.build()["indexed_sources"], 2)
-        # The memmap backend can be exercised without installing native SQLite extensions.
-        with patch.object(vector_search, "_load", return_value=False):
-            result = semantic.search(
-                self.db, "轨道", encoder=self.encoder, rerank=Reranker()
-            )
-            self.assertEqual(result["backend"], "numpy.memmap")
-            self.assertTrue(
-                {"dense_card", "dense_span", "learned_sparse", "graph"}
-                <= set(result["channels"])
-            )
-            hit = result["hits"][0]
-            self.assertEqual(hit["source_id"], "planet")
-            self.assertEqual(hit["evidence_quote"], text)
-            self.assertEqual(hit["rerank_logit"], 1)
-            self.assertEqual(hit["digest"], digest)
-            # A rewritten source instantly drops the old index, even without a rebuild.
-            self.put("planet", "Completely new material.")
-            r = semantic.search(
-                self.db, "轨道", encoder=self.encoder, graph_rank={}, rerank=False
-            )
-            self.assertFalse(any(h["digest"] == digest for h in r["hits"]))
-            self.assertFalse(r["coverage"]["complete"])
-        self.build()
-        library.remove(self.db, "notes")
-        with library._connection(self.db) as conn:
-            self.assertFalse(
-                conn.execute(
-                    "SELECT 1 FROM bge_chunks WHERE source_id='notes'"
-                ).fetchone()
-            )
-            self.assertFalse(conn.execute("PRAGMA foreign_key_check").fetchall())
+        def launch():
+            return subprocess.check_output([sys.executable, "-c", code, self.db], timeout=45,
+                                           cwd=Path(__file__).resolve().parents[1], text=True).strip()
+        with ThreadPoolExecutor(2) as pool:
+            handles = [pool.submit(launch) for _ in range(2)]
+            generation_a, generation_b = (handle.result(50) for handle in handles)
+        self.assertEqual(generation_a, generation_b)
+        with search_index.connection(self.db) as side:
+            self.assertEqual(side.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        self.assertTrue(self.search("电池")["hits"])
 
-    @unittest.skipUnless(find_spec("numpy"), "memmap fallback requires NumPy")
-    def test_concurrent_memmap_isolation_and_invalidation(self):
-        self.put("first", "periodic orbits")
-        self.build()
+    def test_note_legacy_exemplar_text_and_title_only_grounding_flags(self):
+        self.put("old-writing", "An empirical narrative and framing.", kind="exemplar", title="A trade-off")
+        self.put("old-chat", "A lab discussion on ReplicationID.", kind="chat")
+        title = self.search("trade-off", scope="note", mode="exact")["hits"][0]
+        self.assertEqual((title["kind"],title["source_kind"],title["target_kind"]), ("note","exemplar","title"))
+        for field in ("evidence_start","evidence_end","evidence_quote","evidence_page"):
+            self.assertIsNone(title[field])
+        self.assertFalse(title["evidence_page_verified"])
+        for word, expected in (("framing","old-writing"),("ReplicationID","old-chat")):
+            row = self.search(word, scope="note", mode="exact")["hits"][0]
+            self.assertEqual(row["source_id"], expected)
+            self.assertIn(word,row["evidence_quote"])
 
-        def query(_):
-            return semantic.search(
-                self.db, "轨道", encoder=self.encoder, graph_rank={}, rerank=False
-            )
-
-        with patch.object(vector_search, "_load", return_value=False):
-            with ThreadPoolExecutor(max_workers=4) as workers:
-                reports = list(workers.map(query, range(8)))
-            self.assertTrue(all(r["hits"][0]["source_id"] == "first" for r in reports))
-            self.put("second", "orbits archived")
-            self.build()
-            library.remove(self.db, "first")
-            report = query(None)
-            self.assertTrue(report["hits"])
-            self.assertTrue(all(h["source_id"] == "second" for h in report["hits"]))
-
-    def test_fallback_readonly_and_model_fence(self):
-        self.put("pending", "ExactCase new term.")
-        with patch.object(
-            embedding,
-            "get_encoder",
-            side_effect=embedding.EmbeddingUnavailable("offline"),
-        ):
-            report = semantic.search(self.db, "ExactCase", graph_rank={})
-            unavailable = semantic.build_hybrid_index(self.db)
-            self.assertFalse(unavailable["available"])
-            self.assertEqual(unavailable["total_sources"], 1)
-            self.assertEqual(unavailable["indexed_this_call"], 0)
-        self.assertEqual(report["detail"], "offline")
-        self.assertFalse(report["semantic_available"])
-        self.assertEqual(report["hits"][0]["source_id"], "pending")
-        with library._connection(self.db) as conn:
-            self.assertFalse(library._has_table(conn, "bge_chunks"))
-        self.build()
-        other = Encoder()
-        other.model_id = "different-vector-space"
-        r = semantic.search(
-            self.db, "ExactCase", encoder=other, graph_rank={}, rerank=False
-        )
-        self.assertFalse(r["semantic_available"])
-        self.assertEqual(r["hits"][0]["match"], ["keyword"])
-
-    def test_overlapping_indexers_cannot_commit_an_old_embedding(self):
-        self.put("changed", "This version has orbits.")
-        original = self.encoder.encode_hybrid
-
-        def edit_during_inference(texts):
-            vectors = original(texts)
-            self.put("changed", "This is a new version.")
-            return vectors
-
-        with patch.object(
-            self.encoder, "encode_hybrid", side_effect=edit_during_inference
-        ):
-            report = hybrid_index.build(self.db, 16, self.encoder)
-        self.assertEqual(report["indexed_this_call"], 0)
-        self.assertFalse(report["complete"])
-        self.assertTrue(self.build()["complete"])
-
-    def test_resume_legacy_cursor_inside_leading_whitespace(self):
-        body = " " * 1550 + "x" * 400
-        self.put("padded", body)
-        hybrid_index.build(self.db, 2, self.encoder)
-        with library._connection(self.db, write=True) as c:
-            anchor = c.execute(
-                "SELECT start_offset FROM bge_chunks WHERE level=2"
-            ).fetchone()[0]
-            self.assertEqual(anchor, 1550)
-            # Old indexers saved 1440, inside the whitespace before their last anchor.
-            c.execute(
-                "UPDATE bge_state SET cursor=1440 WHERE source_id='padded' AND stage=2"
-            )
-        self.assertTrue(self.build(1)["complete"])
-        with library._connection(self.db) as c:
-            spans = list(
-                c.execute(
-                    "SELECT start_offset,end_offset,passage FROM bge_chunks WHERE level=2 ORDER BY start_offset"
-                )
-            )
-        covered = 1550
-        for start, stop, quote in spans:
-            self.assertLessEqual(start, covered)
-            self.assertEqual(body[start:stop], quote)
-            covered = max(covered, stop)
-        self.assertEqual(covered, len(body))
-
-    def test_public_build_entry_point_indexes_a_notes_only_library(self):
-        self.put("notes", "A local note.", kind="note")
-        report = semantic.build_index(self.db, encoder=self.encoder)
-        self.assertTrue(report["complete"])
-        self.assertEqual(report["indexed_sources"], 1)
-        self.assertGreater(report["indexed_passages"], 0)
-
-    def test_cancelled_batch_rolls_back_and_resumes_from_last_committed_cursor(self):
-        self.put("p", "orbits " * 800)
-        first = hybrid_index.build(self.db, 1, self.encoder)
-        self.assertEqual(first["indexed_passages"], 1)
-        event = Event()
-        encode = self.encoder.encode_hybrid
-
-        def stop_after_embedding(texts):
-            result = encode(texts)
-            event.set()
-            return result
-
+    def test_cancellation_leaves_bounded_build_resumable(self):
+        self.put("long", "sodium paragraph.\n" * 1000)
+        before = search_v1.build_index(self.db, encoder=self.encoder, batch_size=1)
+        def cancel():
+            cancellation.bind(lambda: True)
+        self.encoder.during_encode = cancel
         try:
-            cancellation.bind(event.is_set)
-            with patch.object(
-                self.encoder, "encode_hybrid", side_effect=stop_after_embedding
-            ):
-                with self.assertRaises((InterruptedError, sqlite3.OperationalError)):
-                    hybrid_index.build(self.db, 2, self.encoder)
+            with self.assertRaises((sqlite3.OperationalError, InterruptedError)):
+                search_v1.build_index(self.db, encoder=self.encoder, batch_size=2)
         finally:
             cancellation.bind(None)
-        with library._connection(self.db) as conn:
-            self.assertEqual(
-                conn.execute("SELECT count(*) FROM bge_chunks").fetchone()[0], 1
-            )
-            self.assertEqual(
-                tuple(conn.execute("SELECT stage,cursor FROM bge_state").fetchone()),
-                (1, 0),
-            )
-        self.assertTrue(self.build(1)["complete"])
+        self.assertEqual(search_v1.index_status(self.db)["building"]["indexed_passages"], before["indexed_passages"])
+        self.build()
 
-    def test_graph_card_fusion_and_reanchoring_after_an_existing_build(self):
-        body = "Observed trace. All tests passed."
-        digest = self.put("traceA", body, kind="chat")
-        self.put("traceB", body, kind="chat")
+    def test_unavailable_encoder_falls_back_to_anchored_lexical_results(self):
+        self.put("a", "quasar")
+        self.build()
+        with patch.object(embedding, "get_encoder", side_effect=embedding.EmbeddingUnavailable("Offline")):
+            result = search_v1.search(self.db, "quasar")
+            self.assertTrue(result["hits"])
+            self.assertEqual(result["detail"], "Offline")
+            self.assertFalse(result["semantic_available"])
+            self.assertFalse(search_v1.build_index(self.db)["available"])
+
+    def test_only_grounded_active_success_cards_can_be_recalled(self):
+        text = "A selected experiment. Tests passed."
+        digest = self.put("trace", text, kind="note")
         with library._connection(self.db, write=True) as conn:
             experience.ensure_schema(conn)
-            conn.execute(
-                """INSERT INTO agent_experiences(exp_id,exp_kind,title,trigger_or_error,body_json,
-                source_id,digest,evidence_start,evidence_end,evidence_quote,created_at,updated_at)
-                VALUES('test-card','skill','quasarrescue','trigger','{}','traceA',?,0,?,?,1,1)""",
-                (digest, len(body), body),
-            )
-
-        def lookup():
-            report = semantic.search(
-                self.db, "quasarrescue", encoder=self.encoder, rerank=False
-            )
-            return [
-                (h["source_id"], h["evidence_quote"], h["match"])
-                for h in report["hits"]
-                if h["target_kind"] == "experience"
-            ]
-
-        self.assertEqual(lookup(), [("traceA", body, ["graph"])])
-        if not find_spec("numpy"):
-            return
+            for ident, kind, status, quote in [("ok", "skill", "active", text), ("failed", "lesson", "active", text),
+                                               ("replaced", "skill", "superseded", text), ("bad", "skill", "active", "wrong")]:
+                body = json.dumps({"outcome":"success" if kind == "skill" else "failure", "steps":["safe-retry"]})
+                conn.execute("""INSERT INTO agent_experiences(exp_id,exp_kind,title,trigger_or_error,body_json,source_id,
+                    digest,evidence_start,evidence_end,evidence_quote,status,created_at,updated_at)
+                    VALUES(?,?,?,'trigger',?,'trace',?,0,?,?,?,1,1)""",
+                    (ident, kind, "quasar card", body, digest, len(quote), quote, status))
+        for before_build in (True, False):
+            if not before_build:
+                self.build()
+            hits = self.search("quasar" if before_build else "天体", scope="experience")["hits"]
+            self.assertEqual([(h["ref_id"],h["kind"],h["uri"]) for h in hits], [("ok","experience","wiki://skill/ok")])
+            self.assertEqual(hits[0]["evidence_quote"], text)
+        policy = experience.dispatch(self.db,"experience_update",{"exp_id":"ok","revision":"1","failure_boundary":"sodium-only"})
+        report = self.search("sodium-only",scope="experience",mode="exact")
+        self.assertEqual(report["answer_status"],"not_assessed")
+        updated = report["hits"][0]
+        self.assertEqual(updated["failure_boundary"],"sodium-only")
+        self.assertEqual(updated["evidence_quote"],text)
+        self.assertFalse(search_v1.index_status(self.db)["complete"])
         self.build()
-        self.assertIn("dense_card", lookup()[0][2])
-        with library._connection(self.db, write=True) as conn:
-            # Simulate the previous build's trigger set, then move the card via the same
-            # columns used by distillation when identical experience gains new support.
-            conn.execute("DROP TRIGGER bge_move_agent_experiences")
-            conn.execute(
-                "UPDATE agent_experiences SET source_id='traceB',digest=? WHERE exp_id='test-card'",
-                (digest,),
-            )
-            self.assertTrue(
-                conn.execute(
-                    "SELECT 1 FROM bge_chunks WHERE source_id='traceA' AND target_kind='experience'"
-                ).fetchone()
-            )
-        self.assertEqual(lookup(), [("traceB", body, ["graph"])])
+        dense = self.search("电池",scope="experience")["hits"]
+        self.assertEqual(dense[0]["ref_id"],"ok")
+        experience.dispatch(self.db,"experience_update",{"exp_id":"ok","revision":policy["revision"],"deactivate":True})
+        self.assertFalse(self.search("sodium-only",scope="experience")["hits"])
         self.build()
-        with library._connection(self.db) as conn:
-            found = conn.execute(
-                "SELECT source_id FROM bge_chunks WHERE target_kind='experience'"
-            ).fetchall()
-            self.assertEqual([r[0] for r in found], ["traceB"])
+        self.assertFalse(self.search("电池",scope="experience")["hits"])
+
+    def test_warm_start_requires_model_digest_hash_text_and_unit_vector(self):
+        text = "quasar"
+        digest = self.put("p", text, title="Title")
         with library._connection(self.db, write=True) as conn:
-            conn.execute(
-                "UPDATE agent_experiences SET source_id='traceA',digest=? WHERE exp_id='test-card'",
-                (digest,),
-            )
-            self.assertFalse(
-                conn.execute(
-                    "SELECT 1 FROM bge_state WHERE source_id IN ('traceA','traceB')"
-                ).fetchone()
-            )
+            conn.execute("""CREATE TABLE bge_chunks(model TEXT,source_id TEXT,digest TEXT,
+                text_hash TEXT,passage TEXT,vector BLOB)""")
+            model = "test-encoder/1|dim=3|hybrid-v1"
+            valid = struct.pack("<3f", 1., 0., 0.)
+            for signature, raw, hashed, vec in [(model,"quasar","quasar",valid), (model,"Title","Title",b"invalid"),
+                                                ("other","Title","Title",valid), (model,"wrong","Title",valid)]:
+                conn.execute("INSERT INTO bge_chunks VALUES(?,?,?,?,?,?)",
+                             (signature,"p",digest,sha256(hashed.encode()).hexdigest(),raw,vec))
+        report = self.build()
+        self.assertEqual((report["reused_vectors"],report["encoded_vectors"]), (1,1))
+        self.assertEqual(self.encoder.calls, ["Title"])
 
-    def test_weight_validation_and_override(self):
-        defaults = retrieval.weights()
-        self.assertEqual(defaults["dense_card"], 1.0)
-        self.assertEqual(defaults["keyword"], 0.8)
-        overridden = retrieval.weights({"keyword": 4.0, "document": 0.0})
-        self.assertEqual(overridden["keyword"], 4.0)
-        self.assertEqual(overridden["document"], 0.0)
-        self.assertEqual(overridden["dense_card"], 1.0)
-        with self.assertRaises(ValueError):
-            retrieval.weights({"bogus": 1.0})
-        with self.assertRaises(ValueError):
-            retrieval.weights({"keyword": -0.1})
-        with self.assertRaises(ValueError):
-            retrieval.weights({"keyword": True})
-        with self.assertRaises(ValueError):
-            retrieval.weights({"keyword": float("nan")})
-        with self.assertRaises(ValueError):
-            retrieval.weights({"keyword": float("inf")})
-        with self.assertRaises(ValueError):
-            retrieval.weights({"keyword": float("-inf")})
-        with self.assertRaises(ValueError):
-            retrieval.weights(["keyword"])
+    def test_rebuild_reuses_existing_side_vectors_without_copying_stale_metadata(self):
+        self.put("x", "quasar")
+        first = self.build()
+        self.encoder.calls.clear()
+        second = self.build(rebuild=True)
+        self.assertNotEqual(first["generation"], second["generation"])
+        self.assertEqual(self.encoder.calls, [])
+        self.assertEqual(second["reused_vectors"], 2)
 
-    def test_weight_override_flows_through_semantic_search(self):
-        self.put("pending", "ExactCase new term.")
-        with patch.object(
-            embedding,
-            "get_encoder",
-            side_effect=embedding.EmbeddingUnavailable("offline"),
-        ):
-            report = semantic.search(
-                self.db, "ExactCase", graph_rank={}, weights={"keyword": 5.0}
-            )
-        self.assertEqual(report["hits"][0]["match"], ["keyword"])
-        self.assertAlmostEqual(report["hits"][0]["rrf_score"], 5.0 / 61)
-        with self.assertRaises(ValueError):
-            semantic.search(self.db, "ExactCase", graph_rank={}, weights={"bogus": 1.0})
+    def test_damaged_sidecar_and_corrupted_quotes_cannot_supply_false_evidence(self):
+        self.put("x", "quasar")
+        self.build()
+        with search_index.connection(self.db, write=True) as conn:
+            conn.execute("UPDATE chunks SET quote='fabricated quote' WHERE target='passage'")
+        answer = self.search("天体")
+        self.assertFalse(answer["hits"])
+        with search_index.connection(self.db, write=True) as conn:
+            conn.execute("PRAGMA user_version=999")
+        answer = self.search("quasar")
+        self.assertEqual(answer["channels"], ["keyword"])
+        self.assertTrue(answer["hits"])
+        self.assertIn("format", answer["detail"])
+
+    def test_named_paper_focus_and_unrestricted_keyword_lookup(self):
+        self.put("original", "quasar optics", title="OptiQ: Telescope Planning")
+        self.put("application", "OptiQ was later used with sodium", title="Another Study")
+        self.build()
+        self.assertEqual({h["source_id"] for h in self.search("OptiQ 的方法是什么")["hits"]},{"original"})
+        wider = self.search("OptiQ",mode="keyword")["hits"]
+        self.assertIn("application", [h["source_id"] for h in wider])
+
+    def test_exact_source_title_and_id_outrank_references_in_unrelated_text(self):
+        name = "A concise method title"
+        self.put("target-id", "Grounded body about different wording.", title=name)
+        for i in range(9):
+            self.put("earlier-"+str(i), "The paper "+name+" (target-id) was cited here.")
+        for query in (name, "target-id"):
+            hit = self.search(query, mode="exact", limit=1)["hits"][0]
+            self.assertEqual((hit["source_id"],hit["target_kind"]),("target-id","title"))
+            self.assertIsNone(hit["evidence_quote"])
+
+    def test_notes_and_topic_filter_are_applied_before_the_limit(self):
+        a = self.put("paper", "quasar")
+        self.put("second", "quasar")
+        self.put("note", "quasar", kind="note")
+        with library._connection(self.db, write=True) as conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS workspace_project_sources(project_id TEXT,source_id TEXT,digest TEXT,
+                PRIMARY KEY(project_id,source_id))""")
+            from store import ccfa_builtin
+            ccfa_builtin.ensure_schema(conn)
+            conn.execute("INSERT INTO ccfa_projects VALUES('stars','Quasar study','[\"astronomy\"]','[]',1)")
+            conn.execute("INSERT INTO workspace_project_sources(project_id,source_id,digest) VALUES('stars','paper',?)", (a,))
+        self.assertEqual(self.search("astronomy",scope="topic")["hits"][0]["project_id"], "stars")
+        matches = self.search("quasar",scope="paper",topic_id="stars",limit=1)["hits"]
+        self.assertEqual([h["source_id"] for h in matches], ["paper"])
+        self.assertEqual(self.search("quasar",scope="note",topic_id="stars")["hits"], [])
 
 
 if __name__ == "__main__":

@@ -56,21 +56,14 @@ test('linked discussion notes can be read from independently connected clients',
   assert.equal((await call('wiki_query','status')).sources.some(source=>source.source_id==='failed-log'),false)
 })
 
-test('paper views are readable through the shared MCP operations without creating a database', async t => {
-  const {call,db} = await fixture(t)
-  assert.deepEqual((await call('wiki_query','paper_lineage')).papers,[])
-  assert.equal((await call('wiki_query','paper_matrix')).total,0)
-  await assert.rejects(access(db), {code:'ENOENT'})
-  const paper = await call('wiki_ingest','import',{source_id:'survey-paper',title:'Graph memory',kind:'paper',content:'Year: 2025\nWe test a retrieval approach.'})
-  const notes = await call('wiki_ingest','import',{source_id:'private-note',title:'Graph memory',kind:'note',content:'A note of the same title.'})
-  const lineage = await call('wiki_query','paper_lineage',{source_id:paper.source_id})
-  assert.deepEqual(lineage.papers.map(item=>item.source_id),[paper.source_id])
-  assert.equal(lineage.papers[0].year,2025)
-  const relations = await call('wiki_query','paper_relations',{source_id:paper.source_id})
-  assert.equal(relations.paper.source_id,paper.source_id)
-  const query = await call('wiki_query','paper_matrix',{query:'Graph memory'})
-  assert.deepEqual(query.rows.map(item=>item.source_id),[paper.source_id])
-  await assert.rejects(call('wiki_query','paper_relations',{source_id:notes.source_id}),/Paper not found/)
+test('project capabilities and retired graph operations share one read-only contract',async t=>{
+  const {call,db}=await fixture(t)
+  const report=await call('wiki_query','capabilities')
+  assert.deepEqual(report.navigation,['search','projects','experience'])
+  assert.equal(report.schema_version,5)
+  assert.equal(report.index_format,1)
+  for(const name of ['graph','paper_lineage','paper_matrix','paths']) assert.equal((await call('wiki_query',name)).retired,true)
+  await assert.rejects(access(db),{code:'ENOENT'})
 })
 
 test('manual extraction requires genuine coverage and only publishes unreviewed findings', async t => {
@@ -107,17 +100,17 @@ test('only registered read/write operations cross the boundary; index batches ar
   const op=createOperations({runtime:{async run(action,args){seen.push([action,args]);return {}}}})
   for(const [name,action,args] of [
     ['wiki_query','remove',{source_id:'x'}], ['wiki_query','discover',{query:'x',build:true}],
-    ['wiki_query','graph',{output_path:'out.html'}], ['wiki_query','ccfa_project',{project_id:'p',title:'w'}],
+    ['wiki_query','ccfa_project',{project_id:'p',title:'w'}],
     ['wiki_query','ccfa_packet',{project_id:'p',output_path:'packet.json'}],
     ['wiki_ingest','import',{source_id:'x',content:'x',path:'x.txt'}], ['wiki_query','status',{db:'other'}],
     ['wiki_query','constructor',{}], ['constructor','help',{}], ['wiki_ccfa','ccfa_audit',{text:'x'}],
-    ['wiki_query','scan_commit',{}], ['wiki_query','job_status',{db:'another'}],
+    ['wiki_query','job_status',{db:'another'}],
   ]) await assert.rejects(op(name,{action,args}))
   assert.deepEqual(seen,[])
   assert.ok((await op('wiki_ingest',{action:'help',args:{action:'checkpoint'}})).inputSchema.properties.receipt)
   await op('wiki_query',{action:'discover',args:{query:'x'}})
   await op('wiki_index',{action:'build'})
-  assert.deepEqual(seen,[['discover',{query:'x',build:false}],['index_batch',{}]])
+  assert.deepEqual(seen,[['discover',{query:'x',build:false}],['build_index',{}]])
 })
 
 test('the task overview reads shared progress without opening a new library or leaking failure details', async t => {
@@ -125,7 +118,6 @@ test('the task overview reads shared progress without opening a new library or l
   const state = await call('wiki_query', 'job_status')
   assert.equal(state.pending, 0)
   assert.equal(state.failed, 0)
-  assert.deepEqual(state.disagreement_scan, {total:0, remaining:0})
   assert.equal(state.index.total_sources, 0)
   await assert.rejects(access(db), {code:'ENOENT'})
   const pending = await call('wiki_ingest', 'import', {source_id:'fixture-pending', content:'Pending fixture.'})
@@ -142,65 +134,10 @@ test('the task overview reads shared progress without opening a new library or l
   assert.deepEqual(retry.map(row => row.source_id), [failed.source_id])
 })
 
-test('a scan commits only a complete review of matching evidence and resumes through the shared checkpoint', async t => {
-  const {call, db, runtime} = await fixture(t)
-  const supported = async (source_id, content) => {
-    const {digest} = await call('wiki_ingest', 'import', {source_id, content, kind:'paper'})
-    const ref = {source_id, digest}
-    const part = await call('wiki_query', 'read', ref)
-    await call('wiki_ingest', 'checkpoint', {
-      ...ref, offset:part.offset, end:part.end_offset, receipt:part.receipt, summary:content,
-      entries:[{problem:'Failure recovery', method:'Dynamic retrieval', claim:content,
-        condition:'Evaluation on the same control task.', evidence:content}],
-    })
-    await call('wiki_ingest', 'finalize', ref)
-    await runtime.run('review', {...ref, ordinal:0, status:'supported', reason:'Evidence in the fixture.'})
-    return ref
-  }
-
-  assert.deepEqual(await call('wiki_jobs', 'scan_next'), {source:null})
-  const first = await supported('paper-a', 'Dynamic retrieval improved failure recovery.')
-  const second = await supported('paper-b', 'Dynamic retrieval did not improve failure recovery.')
-  await supported('paper-c', 'Dynamic retrieval had mixed effects on failure recovery.')
-  const map = await call('wiki_query', 'graph', { overview:true, limit:1 })
-  assert.equal(map.source_count, 3)
-  assert.equal(map.truncated, false)
-  assert.equal(map.nodes.filter(node => node.type === 'source').length, 3)
-  const offered = await call('wiki_jobs', 'scan_next')
-  assert.equal(offered.source.source_id, first.source_id)
-  assert.equal(offered.pairs.length, 2)
-  assert.equal(offered.entries.length, 3)
-  assert.deepEqual((await call('wiki_query', 'job_status')).disagreement_scan, {total:3, remaining:3})
-  const commit = { ...first, receipt:offered.receipt }
-  const conditions = Object.fromEntries(['dataset_or_task', 'metric', 'baseline', 'budget'].map(key =>
-    [key, {assessment:'unknown', detail:'The fixture does not establish this condition.'}]))
-  const finding = { title:'Different findings on failure recovery', status:'comparable_opposite',
-    left_direction:'positive', right_direction:'negative', conditions }
-  const reviews = offered.pairs.map(({pair}) => ({pair, reason:'The example shows claims that require cautious comparison.'}))
-  const selected = offered.pairs.find(({right}) => offered.entries[right].source_id === second.source_id)
-  reviews[selected.pair].finding = finding
-
-  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, reviews:[]}), /each offered pair/)
-  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, reviews:[reviews[0], reviews[0]]}), /each offered pair/)
-  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, receipt:'0'.repeat(64), reviews}), /shortlist changed/)
-  await assert.rejects(call('wiki_jobs', 'scan_commit', {...commit, ...second, reviews}), /different revision/)
-  assert.deepEqual((await call('wiki_query', 'job_status')).disagreement_scan, {total:3, remaining:3})
-  assert.deepEqual((await call('wiki_query', 'list_disagreements')).disagreements, [])
-
-  const anotherRuntime = createWorkerRuntime({ db })
-  t.after(() => anotherRuntime.dispose())
-  const another = createOperations({runtime:anotherRuntime})
-  const commits = await Promise.all([
-    call('wiki_jobs', 'scan_commit', {...commit, reviews}),
-    another('wiki_jobs', {action:'scan_commit', args:{...commit, reviews}}, AbortSignal.timeout(15000)),
-  ])
-  assert.deepEqual(commits.map(result => result.already_completed).sort(), [false, true])
-  const inserted = commits.find(result => !result.already_completed)
-  assert.equal(inserted.records[0].effective_status, 'candidate')
-  const disagreement = await call('wiki_query', 'read_disagreement', {disagreement_id:inserted.records[0].disagreement_id})
-  assert.deepEqual(disagreement.entries.map(ref => ref.source_id), [first.source_id, second.source_id])
-  assert.deepEqual((await call('wiki_query', 'job_status')).disagreement_scan, {total:3, remaining:2})
-  assert.equal((await call('wiki_jobs', 'scan_next')).source.source_id, second.source_id)
+test('legacy scan commands return a migration response without touching the store', async t=>{
+  const {call,db}=await fixture(t)
+  for(const action of ['scan_next','scan_commit']) assert.equal((await call('wiki_jobs',action)).replacement,'project_compare')
+  await assert.rejects(access(db),{code:'ENOENT'})
 })
 
 test('only explicitly scoped regular documents are imported',async t=>{
@@ -274,16 +211,48 @@ test('projects, numeric audits, cards and feedback use the same temporary databa
   assert.equal(ledger.items[0].effective_state,'proposed')
   const audit=await call('wiki_query','ccfa_audit',{text:'A test.',calculations:[{mode:'percentage_points',baseline:70,value:75,reported:4}]})
   assert.equal(audit.calculations[0].status,'numeric_mismatch')
-  const trace='First attempt: test failed.\n$ run-tests\n4 passed'
+  const trace='First attempt: test failed.\n$ run-tests\n4 passed\nTASK ACCEPTANCE: PASS'
   const base=await call('wiki_ingest','import',{source_id:'run-1',kind:'trajectory',content:trace})
   const card=await call('wiki_curate','experience_distill',{source_id:'run-1',digest:base.digest})
   const listed=await call('wiki_query','experience_list',{})
   assert.equal(listed.items[0].exp_id,card.exp_id)
   const full=await call('wiki_query','experience_resolve',{uri:listed.items[0].uri,level:'L2'})
   assert.ok(full.source.quote)
-  const feedback=await call('wiki_ingest','import',{source_id:'run-2',kind:'trajectory',content:'$ run-tests\n7 passed'})
+  const cardCsv=await call('wiki_query','experience_export',{uri:listed.items[0].uri,format:'csv'})
+  assert.ok(cardCsv.content.includes(full.source.receipt))
+  assert.ok(cardCsv.content.includes('TASK ACCEPTANCE: PASS'))
+  const feedback=await call('wiki_ingest','import',{source_id:'run-2',kind:'trajectory',content:'$ run-tests\n7 passed\nTASK ACCEPTANCE: PASS'})
   const event={exp_id:card.exp_id,event_id:'run-2',source_id:'run-2',digest:feedback.digest,start:0,end:20,outcome:'success'}
   await call('wiki_curate','experience_feedback',event)
   await call('wiki_curate','experience_feedback',event)
   assert.equal((await call('wiki_query','experience_list')).items[0].outcomes,1)
+  const external={exp_id:card.exp_id,event_id:'reuse3',external_run_id:'external-run-3',outcome:'failure',reason:'Different task inputs'}
+  assert.equal((await call('wiki_curate','experience_feedback',external)).recorded,true)
+  assert.equal((await call('wiki_curate','experience_feedback',external)).recorded,false)
+  const current=await call('wiki_query','experience_resolve',{uri:card.uri,level:'L2'})
+  const edited=await call('wiki_curate','experience_update',{exp_id:card.exp_id,revision:current.revision,failure_boundary:'Different task inputs'})
+  await assert.rejects(call('wiki_curate','experience_update',{exp_id:card.exp_id,revision:current.revision,deactivate:true}),/revision|changed/i)
+  await call('wiki_curate','experience_update',{exp_id:card.exp_id,revision:edited.revision,deactivate:true})
+  assert.equal((await call('wiki_query','experience_list')).items.length,0)
+  assert.equal((await call('wiki_query','experience_list',{include_inactive:true})).items[0].external_failures,1)
+  await assert.rejects(call('wiki_query','experience_export',{uri:card.uri,format:'markdown'}),/missing|inactive|superseded/i)
+})
+
+test('public work status omits owner IDs while keeping per-source progress', async ()=>{
+  const run=createOperations({runtime:{run:async()=>({index:{state:'running',owner:'local-node'},extractions:[{source_id:'paper',state:'running',owner:'proc',token:'secret'}]})}})
+  const state=await run('wiki_query',{action:'task_status'})
+  assert.deepEqual(state,{index:{state:'running'},extractions:[{source_id:'paper',state:'running'}]})
+})
+
+test('a selected source exports its entire pinned Unicode revision after an update',async t=>{
+  const {call}=await fixture(t)
+  const first='论文开始🙂'+ '研究段落。'.repeat(25000) + '最后一行结束'
+  const source_id='one-export'
+  const {digest}=await call('wiki_ingest','import',{source_id,title:'单篇导出',kind:'paper',content:first})
+  await call('wiki_ingest','import',{source_id,title:'单篇导出',kind:'paper',expected_digest:digest,content:'第二版。'})
+  const doc=await call('wiki_query','source_export',{source_id,digest,format:'markdown'})
+  assert.ok(doc.content.endsWith(first+'\n'))
+  assert.ok(doc.content.includes(digest))
+  assert.ok(!doc.content.includes('第二版。'))
+  await assert.rejects(call('wiki_query','source_export',{source_id,digest:'0'.repeat(64)}),/unavailable|available/)
 })

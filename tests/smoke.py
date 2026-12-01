@@ -71,17 +71,10 @@ class ResearchWikiSmoke(unittest.TestCase):
         self.assertIn(b, topic["markdown"])
         self.assertEqual({p["name"] for p in topic["related_pages"] if p["page_type"] == "source"},
                          set(sources))
-        graph = self.request("graph")
-        methods = [n for n in graph["nodes"] if n["type"] == "method" and n["label"] == method]
-        self.assertEqual(len(methods), 1)
-        self.assertEqual(len({e["source"] for e in graph["edges"] if e["target"] == methods[0]["id"]}), 2)
-        html_file = self.directory / "wiki.html"
-        self.request("graph", {"output_path": str(html_file)})
-        original_html = html_file.read_text(encoding="utf-8")
-        self.assertIn(methods[0]["id"], original_html)
-        self.assertNotIn("__WIKI_GRAPH_DATA__", original_html)
-        self.request("graph", {"output_path": str(html_file)}, succeeds=False)
-        self.assertEqual(html_file.read_text(encoding="utf-8"), original_html)
+        html_file = self.directory / "retired.html"
+        retired = self.request("graph", {"output_path": str(html_file)})
+        self.assertTrue(retired["retired"])
+        self.assertFalse(html_file.exists())
 
         previous = sources["paper-A"]
         invalid = {**previous, "entries": [{"problem": problem, "evidence": "文中不存在的证据"}]}
@@ -101,7 +94,7 @@ class ResearchWikiSmoke(unittest.TestCase):
         self.assertFalse(self.request("remove", {"source_id": "chat-B"})["removed"])
         review = self.request("compare", {"problem": problem})
         self.assertEqual([entry["evidence"] for entry in review["entries"]], [a])
-        self.assertTrue(any(node["id"] == methods[0]["id"] for node in self.request("graph")["nodes"]))
+        self.assertEqual(self.request("graph")["replacement"], "paper_relations")
 
     def test_incremental_directory_import_read_and_exclusion(self):
         inbox = self.directory / "inbox"
