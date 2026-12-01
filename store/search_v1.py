@@ -138,14 +138,25 @@ def _dense(side, active, main, catalogue, encoder, query, scope, source_id, memb
     # Dense passage counts dwarf structured evidence. Keep a pool for each result type
     # so a short, reviewed card cannot be buried by dozens of neighboring raw passages.
     groups = defaultdict(list)
+    paper_entries = defaultdict(list)
     for row in ranked():
         group = groups[row[2]]
         group.append(row)
         if len(group) >= pool * 2:
             group[:] = heapq.nsmallest(pool, group)
-    best = sorted(item for group in groups.values() for item in heapq.nsmallest(pool, group))
+        if row[2] == "entry":
+            nearest = paper_entries[row[1]]
+            nearest.append(row)
+            if len(nearest) > 4:
+                nearest[:] = heapq.nsmallest(2, nearest)
+    best = {item for group in groups.values() for item in heapq.nsmallest(pool, group)}
+    # A paper title can match before any one of its individual findings clears the
+    # global cutoff. Reuse scores already computed in this pass to bring its strongest
+    # anchored findings into consideration.
+    for _, sid, _, _ in heapq.nsmallest(8, groups["title"]):
+        best.update(heapq.nsmallest(2, paper_entries[sid]))
     results = []
-    for score, sid, target, ref in best:
+    for score, sid, target, ref in sorted(best):
         row = side.execute("SELECT * FROM chunks WHERE generation=? AND sid=? AND target=? AND ref=?",
                            (gen, sid, target, ref)).fetchone()
         record = records.Record(target, ref, row["text"], row["start"], row["end"], row["quote"], row["review"])
@@ -170,7 +181,51 @@ def _topics(main, query, topic_id, exact):
     return sorted(hits, key=lambda x: (-x[0], x[1]["project_id"]))
 
 
-def _rank_evidence(query, catalogue, lists, limit, rerank, result):
+def _cross_source_window(pools, found, query, limit):
+    """Nominate papers independently by title, finding and passage, then rank their evidence."""
+    channels = (("dense","entry",1.15), ("dense","passage",0.75), ("dense","title",1.1),
+                ("keyword","entry",0.8), ("keyword","title",0.55))
+    source_score = defaultdict(float)
+    evidence_score = defaultdict(float)
+    for channel, target, weight in channels:
+        seen = set()
+        for rank,key in enumerate(pools[channel,target],1):
+            sid = key[0]
+            if sid not in seen:
+                source_score[sid] += weight / (5 + rank)
+                seen.add(sid)
+            if target == "entry":
+                evidence_score[key] += weight / (7 + rank)
+    papers = sorted(source_score,key=lambda sid:(-source_score[sid],sid))
+    per_paper = defaultdict(list)
+    for key in sorted(evidence_score,key=lambda k:(-evidence_score[k],k)):
+        per_paper[key[0]].append(key)
+    ranked = sorted(evidence_score,key=lambda k:(-(evidence_score[k]+0.28*source_score[k[0]]),k))
+    def nominate():
+        for sid in papers[:6]:
+            if per_paper[sid]:
+                yield per_paper[sid][0]
+        yield from pools["dense","experience"][:2]
+        yield from pools["keyword","experience"][:2]
+        yield from ranked[:9]
+        yield from pools["dense","passage"][:3]
+        yield from pools["keyword","entry"][:4]
+        for sid in papers[:5]:
+            yield from per_paper[sid][1:2]
+        yield from pools["dense","entry"]
+        yield from pools["dense","passage"]
+    budget = min(28, max(18, limit * 2))
+    window = list(dict.fromkeys(nominate()))[:budget]
+    # Unreviewed sources can contain the verbatim query but have no findings to
+    # nominate. Keep direct text matches in the reranker when semantic neighbors
+    # fill the window. All displayed hits still pass the original-text check.
+    needle = query.casefold()
+    literal = [key for key in pools["keyword", "passage"]
+               if key not in window and needle in (found[key].quote or "").casefold()][:2]
+    return [*literal, *window][:budget]
+
+
+def _rank_evidence(query, catalogue, lists, limit, rerank, result, broad=False):
     scores, found, matches = {}, {}, {}
     pools = defaultdict(list)
     for channel, candidates in lists:
@@ -196,7 +251,13 @@ def _rank_evidence(query, catalogue, lists, limit, rerank, result):
         # cross-encoder calls, even if an API client asks for several pages of results.
         budget = min(22, max(14, limit * 2))
         window = list(dict.fromkeys([*selected, *order]))[:budget]
+        if broad:
+            window = _cross_source_window(pools, found, query, limit) or window
         texts = [catalogue[key[0]]["title"]+"\n"+found[key].text for key in window]
+        if broad:
+            # A finding's leading claim and its original quote are independently useful.
+            # Bound long excerpts so cross-paper evidence selection remains interactive.
+            texts = [catalogue[key[0]]["title"][:140]+"\n"+found[key].text[:520] for key in window]
         logits = model.score(query, texts)
         if len(logits) != len(window):
             raise ValueError("Incomplete reranker output")
@@ -239,7 +300,8 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
         focused = {sid:src for sid,src in catalogue.items() if sid in named and
                    (members is None or (sid,src["digest"]) in members)}
         candidates = focused or catalogue
-        lexical = _lexical(main, candidates, query, scope, source_id, members, mode == "exact", pool)
+        broad = not focused and not source_id and scope in ("all","paper","note") and mode == "hybrid" and len(candidates)>1
+        lexical = _lexical(main, candidates, query, scope, source_id, members, mode == "exact", max(pool,100) if broad else pool)
         lists = [("keyword", lexical)]
         active = index._generation(side, "active")
         if mode == "hybrid" and active and status["active_generation"] is not None:
@@ -257,7 +319,7 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
                 result["detail"] = str(exc)
         elif mode == "hybrid" and catalogue:
             result["detail"] = ("语义索引不可用：" + index_error if index_error else "语义索引尚未发布") + "，已按关键词检索。"
-        order, scores, found, matches = _rank_evidence(query, catalogue, lists, limit, rerank, result)
+        order, scores, found, matches = _rank_evidence(query, catalogue, lists, limit, rerank, result, broad)
         ranked = []
         for key in order:
             hit = records.hit(main, catalogue[key[0]], found[key])
