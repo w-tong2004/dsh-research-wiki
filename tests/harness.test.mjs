@@ -107,7 +107,7 @@ test('the native browser reads the local library and exposes paper discovery', a
     assert.equal((await request('remove', { source_id: 'A' })).ok, false)
     const retired = await request('graph',{overview:true})
     assert.equal(retired.value.replacement,'paper_relations')
-    assert.equal((await request('capabilities',{})).value.version,'1.1.0')
+    assert.equal((await request('capabilities',{})).value.version,'1.1.1')
     assert.equal((await request('status', {})).value.counts.ready, 1)
   } finally {
     await rm(folder, { recursive: true, force: true })

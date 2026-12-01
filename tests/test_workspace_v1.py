@@ -20,8 +20,8 @@ class WorkspaceTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.db = str(self.root / "library.sqlite3")
 
-    def add(self, text, sid="p", kind="paper", condition="same budget"):
-        library.put(self.db, sid, kind, sid, text, digest(text))
+    def add(self, text, sid="p", kind="paper", condition="same budget", title=None):
+        library.put(self.db, sid, kind, title or sid, text, digest(text))
         part = library.read_source(self.db, sid)
         entries = [{"problem": "Q", "method": "A", "condition": condition, "claim": "A", "evidence": text}]
         library.checkpoint(self.db, sid, digest(text), 0, len(text), part["receipt"], "A", entries)
@@ -29,22 +29,26 @@ class WorkspaceTests(unittest.TestCase):
         return digest(text)
 
     def test_scoped_comparison_and_pinned_after_new_publication(self):
-        old = self.add("A works with one trial.")
+        old = self.add("A works with one trial.", title="Pilot study")
         self.add("Unrelated record.", sid="other")
         project = ccfa_builtin.dispatch(self.db, "ccfa_project", {"project_id": "demo", "title": "P"})
         ref = {"project_id": "demo", "revision": project["revision"], "source_id": "p", "digest": old}
         linked = workspace.dispatch(self.db, "project_link", ref)
         with self.assertRaisesRegex(ValueError, "changed"):
             workspace.dispatch(self.db, "project_link", {**ref, "remove": True})
-        self.add("A changed with new data.")
+        self.add("A changed with new data.", title="Follow-up study")
         args = {"project_id": "demo"}
         comp = workspace.dispatch(self.db, "project_compare", args)
         self.assertEqual(comp["total"], 1)
+        self.assertEqual(workspace.dispatch(self.db, "project_materials", args)["items"][0]["title"], "Pilot study")
+        self.assertEqual(comp["rows"][0]["title"], "Pilot study")
         self.assertEqual(comp["rows"][0]["evidence"]["quote"], "A works with one trial.")
         self.assertEqual(comp["rows"][0]["evidence"]["digest"], old)
         for fmt in ("markdown", "csv"):
             data = workspace.dispatch(self.db, "project_export", {**args, "format": fmt})["content"]
             self.assertIn(old, data)
+            self.assertIn("Pilot study", data)
+            self.assertNotIn("Follow-up study", data)
             self.assertIn("A works with one trial.", data)
             self.assertNotIn("Unrelated", data)
         with self.assertRaisesRegex(ValueError, "outside"):

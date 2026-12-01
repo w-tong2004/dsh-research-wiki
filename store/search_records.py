@@ -71,18 +71,56 @@ class Record:
     review: str | None = None
 
 
+def select_revisions(conn, catalogue, pins):
+    """Overlay explicitly selected revisions on the live source view without changing the index."""
+    if not pins:
+        return catalogue, set()
+    selected = dict(catalogue)
+    unavailable = set()
+    for sid, digest in pins:
+        current = catalogue.get(sid)
+        if current and current["digest"] == digest:
+            continue
+        # A reader can open a pending replacement while the searchable publication
+        # is still the previous version. That pending text has no published cards.
+        row = conn.execute("SELECT kind,title,summary,status FROM sources WHERE source_id=? AND digest=?",
+                           (sid, digest)).fetchone()
+        if row:
+            selected[sid] = dict(row, source_id=sid, digest=digest, pending_update=False, stamp=None,
+                                 snapshot_table="sources")
+            continue
+        if current and library._has_table(conn, "workspace_revisions"):
+            row = conn.execute("SELECT kind,title,pages FROM workspace_revisions WHERE source_id=? AND digest=?",
+                               (sid, digest)).fetchone()
+            if row:
+                selected[sid] = dict(source_id=sid, digest=digest, kind=row["kind"], title=row["title"],
+                                     summary="", status="historical", pending_update=False, stamp=None,
+                                     snapshot_table="workspace_revisions", snapshot_pages=json.loads(row["pages"]))
+                continue
+        selected.pop(sid, None)
+        unavailable.add(sid)
+    return selected, unavailable
+
+
 def _card_records(conn, src, content):
     sid = src["source_id"]
-    if (src["status"] == "ready" or src["pending_update"]) and src["kind"] != "trajectory":
+    rows = ()
+    if src.get("snapshot_table") == "workspace_revisions" and library._has_table(conn, "workspace_revision_entries"):
+        rows = (json.loads(row[0]) for row in conn.execute(
+            "SELECT data FROM workspace_revision_entries WHERE source_id=? AND digest=? ORDER BY ordinal",
+            (sid, src["digest"])))
+    elif not src.get("snapshot_table") and (src["status"] == "ready" or src["pending_update"]):
         rows = conn.execute(f"""SELECT e.*, {library._entry_annotations(conn)}
             FROM entries e WHERE source_id=? ORDER BY ordinal""", (sid,))
+    if src["kind"] != "trajectory":
         for row in rows:
-            quote, start = row["evidence"], row["evidence_start"]
+            entry = dict(row)
+            quote, start = entry["evidence"], entry["evidence_start"]
             if not quote or start < 0 or not content.startswith(quote, start):
                 continue
             fields = ("problem", "method", "claim", "condition", "gap", "interpretation", "evidence")
-            yield Record("entry", str(row["ordinal"]), "\n".join(row[f] for f in fields if row[f]),
-                         start, start + len(quote), quote, row["review_status"])
+            yield Record("entry", str(entry["ordinal"]), "\n".join(entry[f] for f in fields if entry.get(f)),
+                         start, start + len(quote), quote, entry.get("review_status", "unreviewed"))
     if library._has_table(conn, "agent_experiences"):
         rows = conn.execute("""SELECT * FROM agent_experiences WHERE source_id=? AND digest=?
             AND exp_kind='skill' AND status='active' ORDER BY exp_id""", (sid, src["digest"]))
@@ -105,8 +143,15 @@ def _card_records(conn, src, content):
 
 
 def content_of(conn, src):
-    return conn.execute(f"SELECT content FROM {source_view(conn, content=True)} WHERE source_id=?",
-                        (src["source_id"],)).fetchone()[0]
+    table = src.get("snapshot_table") or source_view(conn, content=True)
+    return conn.execute(f"SELECT content FROM {table} WHERE source_id=? AND digest=?",
+                        (src["source_id"], src["digest"])).fetchone()[0]
+
+
+def page_ranges(conn, src):
+    if "snapshot_pages" in src:
+        return src["snapshot_pages"]
+    return library._ranges(conn, src["source_id"], src["digest"])
 
 
 def header_and_cards(conn, src, content):
@@ -191,12 +236,13 @@ def hit(conn, src, record):
     if start is not None:
         # Ranks come from a rebuildable cache. An exact quote always comes from the
         # authoritative revision in this reader's snapshot, including after rollback.
-        raw = conn.execute(f"""SELECT substr(content,?,?) FROM {source_view(conn,content=True)}
+        table = src.get("snapshot_table") or source_view(conn,content=True)
+        raw = conn.execute(f"""SELECT substr(content,?,?) FROM {table}
                            WHERE source_id=? AND digest=?""",
                            (start+1, end-start, src["source_id"], src["digest"])).fetchone()
         if not raw or not record.quote or raw[0] != record.quote:
             return None
-        ranges = library._ranges(conn, src["source_id"], src["digest"])
+        ranges = page_ranges(conn,src)
         page = next((p for p, a, b in ranges if a <= start < end <= b), None)
     result = {
         "kind": "experience" if record.target == "experience" else source_kind(src["kind"]), "source_kind": src["kind"],

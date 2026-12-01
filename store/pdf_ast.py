@@ -245,15 +245,46 @@ def sections(db, source_id, digest=None):
         return {"source_id": source_id, "digest": digest, "sections": rows, "references": refs}
 
 
-def _words(text):
-    return re.findall(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+", unicodedata.normalize("NFKC", text).casefold())
+_TITLE_WORD = re.compile(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+")
+
+
+def _title_boundaries(text, tokens, first, end):
+    """A title inside a longer, unindexed paper title is not evidence of a citation."""
+    start_offset, end_offset = tokens[first].start(), tokens[end - 1].end()
+    # Layout extraction often preserves the original italic/bold title as Markdown.
+    # Require the very same delimiter on both ends, followed by a citation boundary.
+    opening = re.search(r"(?<![\w_*])(\*{1,3}|_{1,3})$", text[:start_offset])
+    if opening and re.match(re.escape(opening[1]) + r"(?![_*])\s*(?:[,.;!?。]|$)", text[end_offset:]):
+        return True
+    if first:
+        before = text[tokens[first - 1].end():tokens[first].start()]
+        if not re.search(r"""[.,;!?。、「『《"'“‘(\[)\]]""", before):
+            return False
+    if end == len(tokens):
+        return True
+    after = text[tokens[end - 1].end():tokens[end].start()]
+    # A colon or dash is a common subtitle separator. Bare whitespace is
+    # also insufficient to distinguish a shorter title from an extended one.
+    if re.search(r"""[.!?。！？"”’」』》»]""", after):
+        return True
+    # A comma followed by a venue/identifier or year is also common in references.
+    if re.search(r"[,;(\[]", after):
+        following = tokens[end].group()
+        # A short venue acronym followed by a year is a separate publication field.
+        if ("," in after and sum(ch.isupper() for ch in following) >= 2
+                and re.match(r"\s*,\s*(?:19|20)\d{2}\b", text[tokens[end].end():])):
+            return True
+        return following.casefold() in {"in", "proceedings", "proc", "journal", "vol", "volume", "arxiv", "doi"} or bool(
+            re.fullmatch(r"(?:19|20)\d{2}[a-z]?", following)
+        )
+    return False
 
 
 def title_resolver(papers):
     """Match a complete local paper title; reject ambiguous titles and merged references."""
     titles = defaultdict(list)
     for sid, title in papers:
-        words = tuple(_words(title))
+        words = tuple(word.casefold() for word in _TITLE_WORD.findall(unicodedata.normalize("NFKC", title)))
         if len(words) >= 3 and sum(map(len, words)) >= 10:
             titles[words].append(sid)
     prefixes = defaultdict(list)
@@ -261,16 +292,22 @@ def title_resolver(papers):
         prefixes[words[:3]].append((words, ids))
 
     def resolve(raw, citing):
-        words = tuple(_words(raw))
+        text = unicodedata.normalize("NFKC", raw)
+        tokens = list(_TITLE_WORD.finditer(text))
+        words = tuple(token.group().casefold() for token in tokens)
         matches = []
         for i in range(len(words) - 2):
             for title, ids in prefixes.get(words[i:i + 3], ()):
                 if words[i:i + len(title)] == title:
                     matches.append((i, i + len(title), ids))
-        targets = {sid for a, b, ids in matches
-                   if not any(x <= a and b <= y and (x, y) != (a, b) for x, y, _ in matches)
-                   for sid in ids}
-        return next(iter(targets)) if len(targets) == 1 and citing not in targets else None
+        # Keep all maximal title matches when screening for accidentally merged
+        # records. A broken boundary on one title cannot prove the other is unique.
+        maximal = [(a, b, ids) for a, b, ids in matches
+                   if not any(x <= a and b <= y and (x, y) != (a, b) for x, y, _ in matches)]
+        targets = {sid for _, _, ids in maximal for sid in ids}
+        if len(targets) != 1 or citing in targets:
+            return None
+        return next(iter(targets)) if any(_title_boundaries(text, tokens, a, b) for a, b, _ in maximal) else None
 
     return resolve
 

@@ -59,7 +59,7 @@ const mutations = new Set([
 export function createBackgroundIndex(run, { delayMs = 300 } = {}) {
   const lifecycle = new AbortController()
   const foreground = new Set()
-  let timer, running, pending = false, disposed = false
+  let timer, running, recovery, pending = false, disposed = false
   function schedule(delay = delayMs) {
     if (disposed) return
     pending = true
@@ -92,6 +92,18 @@ export function createBackgroundIndex(run, { delayMs = 300 } = {}) {
     timer.unref()
   }
   return {
+    resume() {
+      if (!disposed && !recovery) {
+        // The host opts in after establishing write permission. Probe without
+        // creating a library or enqueueing work in an idle or blocked library.
+        recovery = run('task_status', {}, lifecycle.signal).then(({index}) => {
+          if (disposed || pending || running) return
+          if (index.state === 'queued') schedule()
+          if (index.state === 'running') schedule(Math.max(delayMs, index.expires_at - Date.now()))
+        }).catch(() => { recovery = undefined })
+      }
+      return recovery
+    },
     async after(action, args, result) {
       const catchUp = action === 'rollback_index' && result?.requires_catch_up
       if (disposed || !(mutations.has(action) || (action === 'ccfa_exemplar' && args?.source_id) || catchUp)) return
@@ -120,7 +132,7 @@ export function createBackgroundIndex(run, { delayMs = 300 } = {}) {
       disposed = true
       clearTimeout(timer)
       lifecycle.abort()
-      await Promise.allSettled([...(running?[running]:[]), ...foreground])
+      await Promise.allSettled([recovery, running, ...foreground])
     },
   }
 }

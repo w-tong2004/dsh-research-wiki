@@ -56,6 +56,21 @@ async function clickThrough() {
     await click('Zotero 测试论文')
     await includes('原文预算')
     await wait(()=>document.querySelector('mark')?.textContent==='预算','Unicode quote highlight')
+    await click('关联证据')
+    const scopedSearch=await wait(()=>document.querySelector('input[aria-label="在本资料内搜索"]'),'pinned source search')
+    type(scopedSearch,'预算')
+    await wait(()=>!scopedSearch.form.querySelector('button[type=submit]').disabled,'source query ready')
+    scopedSearch.form.querySelector('button[type=submit]').click()
+    await includes('仅检索当前资料')
+    await includes('请核对原句是否直接回答了这个问题')
+    await click('‹ 返回')
+    await includes('原文预算')
+    await click('关联证据')
+    await click('查看引用清单')
+    await wait(()=>[...document.querySelectorAll('.rw-reader-evidence .rw-row')].some(el=>el.textContent.includes('材料甲')),
+      'reference list returns the paper for the revision shown in the reader')
+    await click('收起引用')
+    await click('关联证据')
     await click('论文脉络')
     const edgeButton=await wait(()=>document.querySelector('svg g[data-from="p0"][data-to="zotero-user-ABCD2345"]'),'arrow from cited paper into citing paper')
     expect(edgeButton.getAttribute('aria-label')==='Zotero 测试论文 引用 材料甲','citation direction')
@@ -228,7 +243,7 @@ function fixture() {
       case 'task_status': return {index:{state:'done'},extractions:[],import_issues:[{id:'ocr1',name:'扫描件.pdf',status:'needs_ocr',detail:'未找到可提取文字'}]}
       case 'index_status': return {indexed_sources:1,total_sources:1}
       case 'status': return {sources:[{...paper,title:'示例草稿'}]}
-      case 'search_v1': assert.equal(args.query,'预算');return {hits:[paper,{...paper,evidence_start:2,evidence_quote:'预算'},
+      case 'search_v1': assert.equal(args.query,'预算');if(args.source_id){assert.equal(args.source_id,paper.source_id);assert.equal(args.digest,digest)}return {hits:[paper,{...paper,evidence_start:2,evidence_quote:'预算'},
         {kind:'topic',project_id:'topic',title:'候选课题'}, {...paper,evidence_start:0,evidence_quote:'原文'},
         {...paper,evidence_start:8,evidence_quote:'第三处证据'}]}
       case 'read': assert.equal(args.digest,digest);return {...paper,content,total_length:content.length,offset:0,end_offset:content.length}

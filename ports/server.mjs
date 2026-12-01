@@ -39,13 +39,15 @@ const zoteroTool = {
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   _meta: { ui: { visibility: ['app'] } },
 }
-const operations = process.env.RESEARCH_WIKI_READ_ONLY === '1' ? tools.filter(t => t.name === 'wiki_query') : tools
+const readOnly = process.env.RESEARCH_WIKI_READ_ONLY === '1'
+const operations = readOnly ? tools.filter(t => t.name === 'wiki_query') : tools
 const published = [...operations.map(tool => ({
   ...tool,
   _meta: { ...tool._meta, ui: { visibility: tool.name === 'wiki_query' ? ['model', 'app'] : ['model'] } },
 })), browser.descriptor, zoteroTool]
 const available = new Set(published.map(t => t.name))
 const transport = serveStdio(() => {
+  if (!readOnly) runtime.resumeIndex()
   const server = new Server({ name: 'research-wiki', version: __WIKI_VERSION__ }, {
     capabilities: { tools: {}, resources: {} },
     instructions: 'Use this local research library to find evidence, then read its source at the returned revision and offset. Use write tools only for material the user selects.',

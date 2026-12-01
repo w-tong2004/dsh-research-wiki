@@ -13,11 +13,11 @@ const project_id = string
 export const readCapabilities = {
   capabilities: op('Read the shared Research Wiki 1.0 capability contract.'),
   paper_lineage: op('Read anchored direct citations for exactly one selected paper or project. Pass the displayed digest for a paper.', {source_id:string,digest:string,project_id,limit:integer,offset:integer}),
-  paper_relations: op('Read a single paper’s references, citing papers and recorded comparisons as a list.', {source_id:string,limit:integer,offset:integer}, ['source_id']),
+  paper_relations: op('Read currently published citations and recorded comparisons. For citations of a specific or pending revision, use paper_lineage with its digest.', {source_id:string,limit:integer,offset:integer}, ['source_id']),
   list_aliases: op('Read the existing terminology aliases.',{label_type:choice('problem','method'),limit:integer,offset:integer}),
   search_v1: op('Search local sources, evidence, topics and successful experience. A result can be opened at its pinned source revision.', {
     query: string, scope: choice('all','paper','note','experience','topic'), mode: choice('hybrid','exact','keyword'),
-    limit: integer, source_id: string, topic_id: string,
+    limit: integer, source_id: string, digest: string, topic_id: string,
   }, ['query']),
   index_status: op('Read the active index generation and coverage.'),
   task_status: op('Inspect background indexing and per-source extraction state.'),
@@ -58,7 +58,7 @@ export function retirement(action) {
   return { retired: true, protocol_version:1, action, replacement: removed[action], message: action + ' 已在 1.0 退役；请使用 ' + removed[action] + '。' }
 }
 export const capabilityReport = {
-  version:'1.1.0', protocol_version:1, schema_version:5, index_format:1, navigation: ['search','projects','experience'],
+  version:'1.1.1', protocol_version:1, schema_version:5, index_format:1, navigation: ['search','projects','experience'],
   reads: [...Object.keys(readCapabilities),'read','sections','status','progress','discussion_notes','ccfa_project','ccfa_claim','experience_list','experience_resolve'],
   writes: [...Object.keys(writeCapabilities),'import','discussion_save','ccfa_project','ccfa_claim','experience_distill','experience_feedback'],
   compatibility: ['search','hybrid_search','discover'],

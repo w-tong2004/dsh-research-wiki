@@ -105,6 +105,57 @@ class SearchTest(unittest.TestCase):
             self.assertIn("未选入",result["detail"])
             self.assertTrue(self.search("BetaTool performance",topic_id="topic")["hits"])
 
+    def test_reader_and_project_search_pinned_text_cards_and_pages(self):
+        old_text = "1 Intro\nInitial evidence.\n3 Measurements\nThe old amber result."
+        sid = "probe"
+        cut = old_text.index("3 Measurements")
+        old = self.put(sid, old_text, title="AlphaProbe: Original", ranges=[
+            {"page":2,"start":0,"end":cut},{"page":5,"start":cut,"end":len(old_text)}])
+        def publish(text, digest, quote, claim):
+            part = library.read_source(self.db,sid,digest=digest)
+            library.checkpoint(self.db,sid,digest,0,len(text),part["receipt"],"Measurement",[
+                {"problem":"Results","method":"Measurement","claim":claim,"evidence":quote}])
+            library.finalize(self.db,sid,digest)
+        publish(old_text,old,"The old amber result.","Ancient analysis")
+        proj = ccfa_builtin.dispatch(self.db,"ccfa_project",{"project_id":"lab","title":"Study"})
+        workspace.dispatch(self.db,"project_link",{"project_id":"lab","revision":proj["revision"],
+                                                 "source_id":sid,"digest":old})
+        fresh_text = "1 Introduction\nThe new indigo observation."
+        fresh = self.put(sid,fresh_text,title="FreshProbe: Revision",old=old,
+                         ranges=[{"page":1,"start":0,"end":len(fresh_text)}])
+        candidate = self.search("indigo",source_id=sid,digest=fresh,mode="exact")["hits"][0]
+        self.assertEqual(candidate["digest"],fresh)
+        self.assertFalse(self.search("amber",source_id=sid,digest=fresh,mode="exact")["hits"])
+        publish(fresh_text,fresh,"The new indigo observation.","Recent analysis")
+        self.build()
+        for select in ({"topic_id":"lab"},{"source_id":sid,"digest":old}):
+            for mode in ("exact","keyword","hybrid"):
+                out = self.search("amber",mode=mode,scope="paper",**select)
+                self.assertTrue(out["hits"])
+                self.assertTrue(all((r["title"],r["digest"],r["evidence_page"])==("AlphaProbe: Original",old,5)
+                                    for r in out["hits"]))
+                self.assertFalse(self.search("indigo",mode=mode,scope="paper",**select)["hits"])
+                if mode=="hybrid":
+                    self.assertIn("未包含在当前语义索引",out["detail"])
+                    self.assertFalse(out["semantic_available"])
+            card = self.search("Ancient analysis",mode="exact",**select)["hits"][0]
+            self.assertEqual((card["target_kind"],card["evidence_quote"]),("entry","The old amber result."))
+            read = library.read_source(self.db,sid,card["evidence_start"],len(card["evidence_quote"]),card["digest"])
+            self.assertEqual(read["content"],card["evidence_quote"])
+        self.assertFalse(self.search("indigo",source_id=sid,digest=fresh,topic_id="lab")["hits"])
+        self.assertFalse(self.search("indigo",source_id=sid,digest="0"*64)["hits"])
+        self.assertTrue(self.search("indigo",mode="exact",source_id=sid)["hits"])
+        with self.assertRaisesRegex(ValueError,"source_id"):
+            self.search("amber",digest=old)
+        other = self.put("modern","A current amber sample.")
+        materials = workspace.dispatch(self.db,"project_materials",{"project_id":"lab"})
+        workspace.dispatch(self.db,"project_link",{"project_id":"lab","revision":materials["revision"],
+                                                 "source_id":"modern","digest":other})
+        self.build()
+        mixed = self.search("amber",topic_id="lab",scope="paper")
+        self.assertTrue(mixed["semantic_available"])
+        self.assertEqual({(r["source_id"],r["digest"]) for r in mixed["hits"]},{(sid,old),("modern",other)})
+
     def test_section_lists_ranges_and_partial_coverage(self):
         body = "\n".join(f"{i} Heading\nUnique content of section {i} is present." for i in range(1,7))
         self.put("a", body, title="AlphaProbe: Controlled Paper")

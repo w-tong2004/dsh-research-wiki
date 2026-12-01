@@ -41,6 +41,7 @@ export function createWorkerRuntime(options) {
   }
   const background = createBackgroundIndex(dispatch)
   return {
+    resumeIndex: background.resume,
     async run(action, args, signal) {
       if (action === 'build_index' || action === 'index_batch') return background.batch(args,signal)
       const result = await dispatch(action,args,signal)

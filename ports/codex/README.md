@@ -5,7 +5,7 @@
 
 准备支持本地插件的 Codex CLI、支持 MCP Apps 的 Codex 桌面版、Node.js 22+ 和 Python 3.10+。如果已有符合要求的 DSH 配套 Python，插件会优先复用。
 
-1. 将 1.1.0 的 Codex 包完整解压至固定目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。
+1. 将 1.1.1 的 Codex 包完整解压至固定目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。
 2. 在含有 `.agents` 的外层目录打开 PowerShell，运行下面两行。
 3. 重新打开 Codex 桌面版，从左侧固定入口。
 

@@ -289,7 +289,7 @@ def dispatch(request):
             return getattr(library, action)(db, **fields)
     if action == "capabilities":
         from store.search_index import FORMAT
-        return {"version": "1.1.0", "protocol_version": 1, "schema_version": library._SCHEMA_VERSION,
+        return {"version": "1.1.1", "protocol_version": 1, "schema_version": library._SCHEMA_VERSION,
                 "index_format": FORMAT, "navigation": ["search", "projects", "experience"],
                 "retired_actions": sorted(RETIRED_ACTIONS)}
     if action.startswith(("project_", "archive_")):

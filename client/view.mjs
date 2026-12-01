@@ -113,15 +113,25 @@ export function createWikiView(React, request, control, { browseOnly = false, st
       data.next_offset != null && button('下一页讨论',()=>setOffset(data.next_offset)))))
   }
 
-  function References({id,go}) {
+  function References({id,digest,go}) {
     const [show,setShow] = useState(false)
     const [offset,setOffset] = useState(0)
-    const data=useRequest(show?['paper_relations',{source_id:id,limit:15,offset}]:null)
+    const data=useRequest(show?['paper_lineage',{source_id:id,digest,limit:15,offset}]:null)
     return section('论文引用',button(show?'收起引用':'查看引用清单',()=>setShow(v=>!v),'rw-link'),
-      show && h(Result,{state:data},r=>h(Fragment,null,...[['upstream','参考文献'],['downstream','引用本文']].map(([key,label]) =>
-        h('div',{key},h('strong',null,label),(r[key]||[]).length ? r[key].map(({paper},i)=>row(i,'论文',paper.title,null,()=>go(routeForHit(paper)))):note('无已关联的本地论文'))),
-        offset>0 && button('上一页引用',()=>setOffset(Math.max(0,offset-15))),
-        r.next_offset!=null && button('下一页引用',()=>setOffset(r.next_offset)))))
+      show && h(Result,{state:data},result=>{
+        const papers=new Map(result.papers.map(paper=>[paper.source_id,paper]))
+        function group(label,links) {
+          return h('div',null,h('strong',null,label),links.length ? links.map(key=>{
+            const paper=papers.get(key)
+            return row(key,'论文',paper.title,null,()=>go(routeForHit(paper)))
+          }):note('本页无此方向的库内引用'))
+        }
+        return h(Fragment,null,
+          group('参考文献',result.citations.filter(e=>e.source_id===id).map(e=>e.target_id)),
+          group('引用本文',result.citations.filter(e=>e.target_id===id).map(e=>e.source_id)),
+          offset>0 && button('上一页引用',()=>setOffset(Math.max(0,offset-15))),
+          result.next_offset!=null && button('下一页引用',()=>setOffset(result.next_offset)))
+      }))
   }
 
   function TaskStatus({version}) {
@@ -326,7 +336,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
     const task = s==='projects' ? ['ccfa_project',{}] : s==='experience' ? ['experience_list',{limit:50,include_inactive:includeInactive}] :
       s==='card' ? ['experience_resolve',{uri:route.uri,level:'L2'}] : s==='progress' ? ['progress',{source_id:route.name}] :
       s==='maintenance' ? ['index_status',{}] : s==='search' ? route.query ?
-      ['search_v1',{query:route.query,scope:route.scope,mode:route.mode,limit:35,source_id:route.source_id,topic_id:route.topic_id}] :
+      ['search_v1',{query:route.query,scope:route.scope,mode:route.mode,limit:35,source_id:route.source_id,digest:route.source_digest,topic_id:route.topic_id}] :
       ['status',{offset:route.offset||0,limit:25}] : null
     const state = useRequest(task,version)
     function fetchExport(doc) {
@@ -417,7 +427,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
         s==='lineage' ? h(Lineage,{key:JSON.stringify(route),route,go,version}) :
         s==='passage' ? h(Reader,{key:JSON.stringify(route),route,navigate:go,
           review:control?async args=>control('review',{args}):undefined,
-          related:(doc,excerpt)=>h(Fragment,null,h(SearchWithin,{filter:{source_id:route.name},go}),h(SelectedExport,{action:'source_export',args:{source_id:route.name,digest:doc.digest},save:fetchExport,version,label:'这份资料'}),doc.discussion_origin && section('讨论依据',
+          related:(doc,excerpt)=>h(Fragment,null,h(SearchWithin,{filter:{source_id:route.name,source_digest:doc.digest},go}),h(SelectedExport,{action:'source_export',args:{source_id:route.name,digest:doc.digest},save:fetchExport,version,label:'这份资料'}),doc.discussion_origin && section('讨论依据',
             doc.discussion_origin.available===false ? h(Fragment,null,note('讨论时的论文原文已不可用。'),
               button('查看论文最新版',()=>open({source_id:doc.discussion_origin.paper_id,kind:'paper'}))) :
               button('回到讨论时的论文原文',()=>open({source_id:doc.discussion_origin.paper_id,digest:doc.discussion_origin.paper_digest,kind:'paper'})),
@@ -425,7 +435,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
               button('核对论文最新版',()=>open({source_id:doc.discussion_origin.paper_id,kind:'paper'}))),
             (doc.discussion_origin.evidence||[]).map((r,i)=>h('div',{key:i},h('blockquote',null,r.quote),
               doc.discussion_origin.available!==false && button((r.page ? '第 '+r.page+' 页 · ':'')+'定位引文 '+(i+1),()=>open(r),'rw-link')))),
-            h(AddSource,{doc,sourceId:route.name,perform,changed:version,excerpt}),h(DiscussionDraft,{doc,sourceId:route.name,perform,excerpt}),h(Discussions,{doc,id:route.name,go,version}),doc.kind==='paper' && h(References,{id:route.name,go})),zotero:/^zotero-user-[A-Z0-9]{8}$/.test(route.name) && collaboration?.openZotero &&
+            h(AddSource,{doc,sourceId:route.name,perform,changed:version,excerpt}),h(DiscussionDraft,{doc,sourceId:route.name,perform,excerpt}),h(Discussions,{doc,id:route.name,go,version}),doc.kind==='paper' && h(References,{id:route.name,digest:doc.digest,go})),zotero:/^zotero-user-[A-Z0-9]{8}$/.test(route.name) && collaboration?.openZotero &&
             button('在 Zotero 中打开',async()=>{try{await collaboration.openZotero(route.name)}catch(e){setNotice(e.message)}})}) :
           h(Result,{state},renderData),
         s==='projects' && h(Archive,{version,save:fetchExport,go}),notice && h('p',{role:'status'},notice),

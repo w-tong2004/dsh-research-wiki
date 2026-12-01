@@ -94,6 +94,35 @@ class PaperRelationsTest(unittest.TestCase):
             conn.execute("UPDATE source_references SET start=start+1,end=end+1 WHERE source_id='b'")
         self.assertEqual(paper_lineage.lineage(self.db, "b")["citations"], [])
 
+    def test_missing_longer_title_does_not_create_a_direct_citation_to_the_shorter_paper(self):
+        title = "Learning Reliable Robot Skills"
+        self.publish("short", title, "Measured result.")
+        for sid, cited in (("extension", title + " Under Sensor Noise"),
+                           ("subtitle", title + ": Lessons from Deployment"),
+                           ("long_emphasis", "_" + title + " Under Sensor Noise_ , SIPC, 2024."),
+                           ("mixed_emphasis", "_" + title + "_ Under Sensor Noise, SIPC, 2024."),
+                           ("suffix", "A Reassessment of " + title)):
+            self.publish(sid, "Experiments " + sid, f"Measured result.\nReferences\n[1] Zhang. {cited}. 2024.")
+            self.assertEqual(paper_lineage.lineage(self.db, sid)["citations"], [])
+            self.assertEqual(paper_relations.relations(self.db, sid)["upstream"], [])
+        for sid, cited in (("plain", title + ". 2024."),
+                           ("venue", title + ", in Proceedings of the Robotics Conference."),
+                           ("acronym", title + ", SIPC, 2024."),
+                           ("italic", "_" + title + "_ , Symposium on Small Robots, 2024."),
+                           ("bold", "**" + title + "** , Journals of Robotic Science, 2024."),
+                           ("quoted", "“" + title + ",” Journal of Engineering.")):
+            self.publish(sid, "Validation " + sid, f"Measured result.\nReferences\n[1] Zhang. {cited}")
+            edge, = paper_lineage.lineage(self.db, sid)["citations"]
+            self.assertEqual(edge["target_id"], "short")
+            self.assertIn(cited, edge["quote"])
+        self.publish("long", title + " Under Sensor Noise", "Measured result.")
+        edge, = paper_lineage.lineage(self.db, "extension")["citations"]
+        self.assertEqual(edge["target_id"], "long")
+        self.publish("other", "Modular System Studies", "Measured result.")
+        merged = f"Zhang. {title}. 2024.\nKlein. A Survey of Modular System Studies. 2023."
+        self.publish("merged", "Evidence from Multiple Labs", "Measured result.\nReferences\n[1] " + merged)
+        self.assertEqual(paper_lineage.lineage(self.db, "merged")["citations"], [])
+
     def test_map_preserves_unicode_page_anchors(self):
         title = "Control System Foundations"
         self.stage("a", title, "Material.")

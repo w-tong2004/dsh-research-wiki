@@ -363,7 +363,7 @@ def structural(main, catalogue, plan):
         body = search_records.content_of(main, src)
         if not body or src["kind"] not in {"paper", "note", "chat"}:
             continue
-        pages = library._ranges(main, sid, src["digest"]) or [(0, 0, len(body))]
+        pages = search_records.page_ranges(main, src) or [(0, 0, len(body))]
         outline = list(main.execute(
             "SELECT start,end,title FROM source_sections WHERE source_id=? AND digest=? ORDER BY start",
             (sid, src["digest"]),

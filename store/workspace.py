@@ -89,9 +89,14 @@ def _materials(conn, project):
     items = [
         dict(row)
         for row in conn.execute(
-            """SELECT s.source_id,m.digest,s.title,s.kind,s.status,
-        s.digest AS current_digest FROM workspace_project_sources m JOIN sources s USING(source_id)
-        WHERE m.project_id=? ORDER BY s.title,s.source_id""",
+            """SELECT s.source_id,m.digest,
+            CASE WHEN s.digest=m.digest THEN s.title ELSE coalesce(p.title,r.title,m.source_id) END AS title,
+            CASE WHEN s.digest=m.digest THEN s.kind ELSE coalesce(p.kind,r.kind,'unknown') END AS kind,
+            s.status,s.digest AS current_digest
+        FROM workspace_project_sources m JOIN sources s USING(source_id)
+        LEFT JOIN prior_publications p ON p.source_id=m.source_id AND p.digest=m.digest
+        LEFT JOIN workspace_revisions r ON r.source_id=m.source_id AND r.digest=m.digest
+        WHERE m.project_id=? ORDER BY title,s.source_id""",
             (project["project_id"],),
         )
     ]

@@ -296,6 +296,7 @@ function installControls(ctx, jobs, runtime) {
           if (!agent?.session) throw new Error('请先打开一个可写的 Harness 会话。')
           const policy = ctx.sandboxPolicy.resolve({ session: agent.session })
           if (!['workspace-write', 'danger-full-access'].includes(policy.mode)) throw new Error('当前会话只读，无法执行批量任务。')
+          runtime.resumeIndex()
           return { agent, llm: ctx.llm }
         }
         let value
@@ -566,6 +567,7 @@ function installTools(ctx, runtime, jobs, extractionRoute, auditRoute, config) {
     }
     const policy = ctx.sandboxPolicy.resolve({ session: exec.agent.session })
     const writable = ['workspace-write', 'danger-full-access'].includes(policy.mode)
+    if (writable) runtime.resumeIndex()
     if (action === 'discover') args.build = false
     if (writes(action, args) && !writable) {
       throw new Error('This wiki operation writes data and requires a writable Harness session.')

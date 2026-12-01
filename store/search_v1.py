@@ -33,7 +33,7 @@ def _candidates(main, query, terms, catalogue):
 
 
 def _literal_record(main, src, content, left, right):
-    ranges = library._ranges(main, src["source_id"], src["digest"])
+    ranges = records.page_ranges(main, src)
     page = next(((a, b) for _, a, b in ranges if a <= left < right <= b), None)
     lo, hi = page or (0, len(content))
     start, end = max(lo, left - 110), min(hi, right + 180)
@@ -64,7 +64,7 @@ def _lexical(main, catalogue, query, scope, source_id, members, exact, pool):
                     title_score = 1001
             if title_score:
                 yield title_score, sid, records.Record("title", sid, title)
-            if candidates is not None and sid not in candidates:
+            if candidates is not None and sid not in candidates and not src.get("snapshot_table"):
                 continue
             content = records.content_of(main, src)
             if allowed_raw:
@@ -264,7 +264,7 @@ def _rank_evidence(query, catalogue, lists, limit, rerank, result, broad=False, 
     return order, scores, found, matches
 
 
-def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, topic_id=None, encoder=None, rerank=None):
+def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, digest=None, topic_id=None, encoder=None, rerank=None):
     query = library._text(query, "query").strip()
     limit = library._integer(limit, "limit", 1, 100)
     if len(query) > 2000:
@@ -276,6 +276,10 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
     for name, value in (("source_id", source_id), ("topic_id", topic_id)):
         if value is not None:
             library._text(value, name)
+    if digest is not None:
+        if not source_id:
+            raise ValueError("digest requires source_id")
+        digest = library._digest(digest)
     pool = max(40, 3 * limit)
     with library._connection(db) as main, index.readable(db) as (side, index_error):
         catalogue = records.catalogue(main)
@@ -290,6 +294,14 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
             result["channels"] = ["keyword"] if topics else []
             return result
         members = records.scopes(main, topic_id)
+        if digest and members is not None and (source_id,digest) not in members:
+            result["detail"] = "指定的资料版本未选入当前课题。"
+            return result
+        pins = {(source_id,digest)} if digest else members
+        catalogue, unavailable = records.select_revisions(main,catalogue,pins)
+        if digest and source_id in unavailable:
+            result["detail"] = "所选资料版本已不可用。"
+            return result
         named, question = reading_search.source_mentions(catalogue,query,scope) if (
             scope in ("all","paper") and mode == "hybrid" and not source_id) else (set(),query)
         if named and scope=="all" and reading_search.READING_NOTE.search(query) and library._has_table(main,"paper_discussions"):
@@ -311,6 +323,10 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
         reading = plan if plan and plan.directed() else None
         broad = not focused and not source_id and scope in ("all","paper","note") and mode == "hybrid" and len(candidates)>1
         model_query = reading.for_model() if reading else reading_search.diagnostic_query(query) if broad else query
+        if pins:
+            candidates = {sid:src for sid,src in candidates.items()
+                          if (sid,src["digest"]) in pins and (not source_id or sid==source_id)}
+        snapshots = any(src.get("snapshot_table") for src in candidates.values()) if pins else False
         lexical = _lexical(main, candidates, question if reading else query, scope, source_id, members, mode == "exact", max(pool,100) if broad else pool)
         lists = [("keyword", lexical)]
         section_bounds = {}
@@ -325,7 +341,8 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
                 result["detail"] = section_detail
                 return result
         active = index._generation(side, "active")
-        if mode == "hybrid" and active and status["active_generation"] is not None:
+        entirely_snapshots = snapshots and all(src.get("snapshot_table") for src in candidates.values())
+        if mode == "hybrid" and active and status["active_generation"] is not None and not entirely_snapshots:
             try:
                 if rerank is None:
                     rerank = encoder is None
@@ -338,7 +355,7 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
                     result["detail"] = "当前编码模型与已发布索引不匹配，已按关键词检索。"
             except embedding.EmbeddingUnavailable as exc:
                 result["detail"] = str(exc)
-        elif mode == "hybrid" and catalogue:
+        elif mode == "hybrid" and catalogue and not entirely_snapshots:
             result["detail"] = ("语义索引不可用：" + index_error if index_error else "语义索引尚未发布") + "，已按关键词检索。"
         if reading and reading.section:
             topics = []
@@ -348,6 +365,10 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
         order, scores, found, matches = _rank_evidence(model_query if broad else query, catalogue, lists, limit, rerank, result, broad,reading)
         if section_detail:
             result["detail"] = (section_detail+" "+result["detail"]).strip()
+        if snapshots and mode == "hybrid":
+            result["detail"] = (result["detail"] + " 所选版本中未包含在当前语义索引的资料按原文、章节与证据卡检索。").strip()
+        if unavailable:
+            result["detail"] = (result["detail"] + f" 有 {len(unavailable)} 个选入版本已不可用。").strip()
         ranked = []
         shown = []
         for key in order:
