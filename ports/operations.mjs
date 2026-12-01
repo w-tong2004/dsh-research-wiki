@@ -74,6 +74,14 @@ const actions = {
     sections: op('Read the document outline and bibliography.', revision, ['source_id']),
     page: op('Open an evidence-backed page.', { page_type: choice('source','problem','method','gap','claim'), name: id, ...rows, include_entries: bool }, ['page_type','name']),
     discussion_notes: op('List notes linked to one selected paper. Read a returned note to include it in the conversation.', { paper_id: id, ...rows }, ['paper_id']),
+    paper_lineage: op('Read the local paper-only citation backbone or focus on a paper or project.', {
+      query, source_id: id, project_id: id, limit: integer(1, 40),
+    }),
+    paper_relations: op('Read upstream citations, downstream papers and comparisons for one paper.',
+      { source_id: id, limit: integer(1, 50), offset }, ['source_id']),
+    paper_matrix: op('Browse papers by theme, benchmark and reported condition with links to original evidence.', {
+      query, theme: id, benchmark: id, condition: query, project_id: id, ...rows,
+    }),
     graph: op('Return evidence graph nodes and edges. Set overview=true for a compact index of published sources and their evidence links.', { query, limit, overview: bool }),
     graph_hierarchy: op('Browse domains, communities and ungrouped graph nodes.', rows),
     graph_neighbors: op('Expand the one- or two-hop neighborhood of a stable node or wiki page.', {

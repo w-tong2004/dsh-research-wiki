@@ -220,6 +220,13 @@ const inputs = (description, properties = {}, required = [], mutates = false) =>
 Object.assign(tools, {
   discussion_notes: inputs('List discussion takeaways linked to a selected paper. Read a returned note to include it in the conversation.',
     { paper_id: sourceId, limit, offset }, ['paper_id']),
+  paper_lineage: inputs('Read the paper-only local citation backbone, or focus on a paper or research project.',
+    { query, source_id: sourceId, project_id: text('Research project ID.'), limit }),
+  paper_relations: inputs('Read direct upstream citations, downstream papers, and recorded comparisons for one paper.',
+    { source_id: sourceId, limit, offset }, ['source_id']),
+  paper_matrix: inputs('Browse papers by readable theme, benchmark, and reported condition; entries link to their original evidence.',
+    { query, theme: text('Theme returned by the survey matrix.'), benchmark: text('Benchmark returned by the survey matrix.'),
+      condition: text('Reported experimental condition to match.'), project_id: text('Research project ID.'), limit, offset }),
   discussion_save: inputs('Save only the takeaways the user explicitly selected from their discussion of one paper. Separate verified paper evidence, discussion judgments, and open questions. Read the paper for its current digest. To edit a linked note, pass its source_id and expected_digest.',
     { paper_id: sourceId, paper_digest: digest, content: text('Only the selected takeaways, at most 6000 characters. Keep failed execution logs outside the library.'), source_id: sourceId, expected_digest: digest },
     ['paper_id', 'paper_digest', 'content'], true),
@@ -263,7 +270,7 @@ Object.assign(tools, {
 })
 
 const groups = {
-  wiki_query: ['hybrid_search','search','discover','read','sections','progress','status','page','discussion_notes','graph','graph_hierarchy','graph_neighbors','graph_edge_evidence','paths','communities','compare','disagreement','ontology_suggest','experience_list','experience_resolve'],
+  wiki_query: ['hybrid_search','search','discover','read','sections','progress','status','page','discussion_notes','paper_lineage','paper_relations','paper_matrix','graph','graph_hierarchy','graph_neighbors','graph_edge_evidence','paths','communities','compare','disagreement','ontology_suggest','experience_list','experience_resolve'],
   wiki_ingest: ['import','discussion_save','sync','process','experience_distill','checkpoint','finalize','commit'],
   wiki_curate: ['review','alias','analyze','ontology_align','ontology_rebuild','compile_wiki','wiki_lint','experience_feedback','remove'],
   wiki_ccfa: ['ccfa_project','ccfa_sync','ccfa_claim','ccfa_audit','ccfa_exemplar','ccfa_novelty','ccfa_monitor','ccfa_gap','ccfa_packet'],
@@ -271,7 +278,7 @@ const groups = {
 }
 
 const browserViews = new Map([
-  ...['graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence', 'hybrid_search', 'paths', 'communities', 'sections', 'discussion_notes', 'wiki_lint', 'experience_list', 'experience_resolve'].map(k => [k, tools[k].args]),
+  ...['graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence', 'hybrid_search', 'paths', 'communities', 'sections', 'discussion_notes', 'paper_lineage', 'paper_relations', 'paper_matrix', 'wiki_lint', 'experience_list', 'experience_resolve'].map(k => [k, tools[k].args]),
   ['ccfa_project', object({})], ['ccfa_claim', object({ project_id: id }, ['project_id'])],
   ['ccfa_exemplar', object({ query, limit })],
   ['status', tools.status.args], ['page', tools.page.args], ['progress', tools.progress.args],

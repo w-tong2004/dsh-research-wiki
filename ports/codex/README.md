@@ -1,12 +1,12 @@
 # Codex 安装与使用
 
-在 Codex 左侧固定「研究经验库」，可以直接浏览已有资料、搜索标题和原文、查看证据与关系图。需要添加、修改或删除资料时，在 Codex 对话里说明要操作的来源。
+在 Codex 左侧固定「研究经验库」，可以直接浏览已有资料、搜索标题和原文、查看证据与文献脉络。需要添加、修改或删除资料时，在 Codex 对话里说明要操作的来源。
 
 ## 安装
 
 准备支持本地插件的 Codex CLI、支持 MCP Apps 的 Codex 桌面版、Node.js 22+ 和 Python 3.10+。如果已有符合要求的 DSH 配套 Python，插件会优先复用。
 
-1. 按[构建指南](https://github.com/w-tong2004/dsh-research-wiki/blob/main/docs/development.md#构建-codex-与-antigravity-安装目录)生成 0.11.0 安装目录，或[下载已发布的 Codex 0.10.0 ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.10.0/research-wiki-codex-0.10.0.zip)并完整解压。选一个之后仍可访问的目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。
+1. 按[构建指南](https://github.com/w-tong2004/dsh-research-wiki/blob/main/docs/development.md#构建-codex-与-antigravity-安装目录)生成 0.12.0 安装目录，或[下载已发布的 Codex 0.10.0 ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.10.0/research-wiki-codex-0.10.0.zip)并完整解压。选一个之后仍可访问的目录，保留外层的 `.agents/plugins/marketplace.json` 和 `plugins/research-wiki/`。
 2. 在含有 `.agents` 的外层目录打开 PowerShell，运行下面两行。
 3. 重新打开 Codex 桌面版，从左侧固定入口。
 
@@ -23,13 +23,13 @@ codex plugin add research-wiki@research-wiki-local
 2. 将鼠标移到该行，点右侧图钉 **固定到侧边栏**。
 3. 点击左侧刚出现的 **研究经验库** 图标，进入 **资料**，选一条来源。待提炼资料点标题即可看原文。已发布资料先显示证据，再点 **阅读来源原文**，用 **上一段 / 下一段** 翻阅。
 
-也可以在新对话中说 **打开研究经验库**。对话工具会提供一条可在本机打开的浏览链接。顶部搜索框可按标题或原文短语查找，「关系图」会显示已提炼的证据关联。
+也可以在新对话中说 **打开研究经验库**。对话工具会提供一条可在本机打开的浏览链接。顶部搜索框可按标题或原文短语查找，「文献脉络」会显示库内论文引用。
 
-在 0.11.0 的可写对话中说“把刚才关于《论文题目》的三个要点存到这篇论文下面”，保存关联笔记。之后可从论文详情的「讨论要点」读回，也可在对话中请求读回。
+在 0.12.0 的可写对话中说“把刚才关于《论文题目》的三个要点存到这篇论文下面”，保存关联笔记。之后可从论文详情的「讨论要点」读回，也可在对话中请求读回。
 
-## 从关系图回到原文
+## 从引用和分歧回到原文
 
-在 **研究经验库 → 关系图** 切换 2D 或 3D。选中节点后可以按一跳或两跳加载邻居。点击关系边看摘录，再点「查看这段原文」跳转到原文高亮处。窄窗可用关系列表选边。
+从「文献脉络」查看论文引用与分歧，或切换到综述矩阵按主题、基准和报告条件筛选。论文详情按上游参考、下游跟进、实验对照展示关联。有原文位置时可点击高亮。
 
 ## 在任务页查看和续跑
 

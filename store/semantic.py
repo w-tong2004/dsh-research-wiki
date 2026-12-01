@@ -426,6 +426,6 @@ def build_hybrid_index(db, batch_size=32, encoder=None):
     return hybrid_index.build(db, batch_size, encoder)
 
 
-def search(db, query, limit=12, *, encoder=None, graph_rank=None, rerank=True, source_id=None):
+def search(db, query, limit=12, *, encoder=None, graph_rank=None, rerank=True, source_id=None, weights=None):
     from . import hybrid_search
-    return hybrid_search.search(db, query, limit, encoder=encoder, graph_rank=graph_rank, rerank=rerank, source_id=source_id)
+    return hybrid_search.search(db, query, limit, encoder=encoder, graph_rank=graph_rank, rerank=rerank, source_id=source_id, weights=weights)

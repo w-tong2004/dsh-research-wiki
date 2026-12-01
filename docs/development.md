@@ -14,7 +14,7 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 
 以下命令从仓库根目录运行，示例使用 PowerShell。
 
-三个客户端共用发布版本号。当前源码构建 0.11.0。要重建已发布的历史版本，先检出相应的标签，例如 `v0.10.0`。
+三个客户端共用发布版本号。当前源码构建 0.12.0。要重建已发布的历史版本，先检出相应的标签，例如 `v0.10.0`。
 
 ## 构建 DSH 安装包
 
@@ -24,10 +24,10 @@ DSH 的包入口、补丁和客户端资源由根目录的 `package.json` 声明
 npm ci
 New-Item -ItemType Directory -Force dist | Out-Null
 npm pack --pack-destination dist
-tar -tf dist/dsh-research-wiki-0.11.0.tgz
+tar -tf dist/dsh-research-wiki-0.12.0.tgz
 ```
 
-`npm pack` 会先运行 `npm run build:client`，生成带 3D 渲染器的 `client/index.js` 和第三方许可清单。只开发界面时，可以单独运行这个构建命令。生成的 TGZ 可按 [DSH 使用指南](deepseek-harness.md) 安装。
+`npm pack` 会先运行 `npm run build:client`，生成 `client/index.js` 和第三方许可清单。只开发界面时，可以单独运行这个构建命令。生成的 TGZ 可按 [DSH 使用指南](deepseek-harness.md) 安装。
 
 ## 构建 Codex 与 Antigravity 安装目录
 

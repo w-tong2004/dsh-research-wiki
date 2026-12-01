@@ -56,6 +56,23 @@ test('linked discussion notes can be read from independently connected clients',
   assert.equal((await call('wiki_query','status')).sources.some(source=>source.source_id==='failed-log'),false)
 })
 
+test('paper views are readable through the shared MCP operations without creating a database', async t => {
+  const {call,db} = await fixture(t)
+  assert.deepEqual((await call('wiki_query','paper_lineage')).papers,[])
+  assert.equal((await call('wiki_query','paper_matrix')).total,0)
+  await assert.rejects(access(db), {code:'ENOENT'})
+  const paper = await call('wiki_ingest','import',{source_id:'survey-paper',title:'Graph memory',kind:'paper',content:'Year: 2025\nWe test a retrieval approach.'})
+  const notes = await call('wiki_ingest','import',{source_id:'private-note',title:'Graph memory',kind:'note',content:'A note of the same title.'})
+  const lineage = await call('wiki_query','paper_lineage',{source_id:paper.source_id})
+  assert.deepEqual(lineage.papers.map(item=>item.source_id),[paper.source_id])
+  assert.equal(lineage.papers[0].year,2025)
+  const relations = await call('wiki_query','paper_relations',{source_id:paper.source_id})
+  assert.equal(relations.paper.source_id,paper.source_id)
+  const query = await call('wiki_query','paper_matrix',{query:'Graph memory'})
+  assert.deepEqual(query.rows.map(item=>item.source_id),[paper.source_id])
+  await assert.rejects(call('wiki_query','paper_relations',{source_id:notes.source_id}),/Paper not found/)
+})
+
 test('manual extraction requires genuine coverage and only publishes unreviewed findings', async t => {
   const {call,db} = await fixture(t)
   assert.equal(tools.find(t=>t.name==='wiki_query').annotations.readOnlyHint,true)

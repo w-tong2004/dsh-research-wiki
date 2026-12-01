@@ -353,6 +353,13 @@ def dispatch(request):
             "graph_edge_evidence": graph_ui.edge_evidence,
         }
         return operations[action](db, **args)
+    if action in {"paper_lineage", "paper_relations"}:
+        from store import paper_relations
+        operation = paper_relations.lineage if action == "paper_lineage" else paper_relations.relations
+        return operation(db, **args)
+    if action == "paper_matrix":
+        from store import paper_matrix
+        return paper_matrix.matrix(db, **args)
     if action == "read":
         data = library.read_source(db, **args)
         if data is None:

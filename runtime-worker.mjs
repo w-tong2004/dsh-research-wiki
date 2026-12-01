@@ -16,6 +16,7 @@ export function defaultPython() {
 
 const readActions = new Set(['read', 'progress', 'status', 'page', 'discussion_notes', 'graph', 'compare', 'search',
   'graph_hierarchy', 'graph_neighbors', 'graph_edge_evidence',
+  'paper_lineage', 'paper_relations', 'paper_matrix',
   'batch_overview', 'batch_targets', 'job_status', 'index_status', 'disagreement_overview', 'scan_next',
   'list_aliases', 'list_disagreements', 'read_disagreement', 'sections',
   'vocabulary', 'ontology_suggest', 'prepare_candidates'])

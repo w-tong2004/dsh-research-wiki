@@ -16,6 +16,7 @@ from store import (
     experience,
     hybrid_index,
     library,
+    retrieval,
     semantic,
     vector_search,
 )
@@ -298,6 +299,44 @@ class HybridIndexTests(unittest.TestCase):
                     "SELECT 1 FROM bge_state WHERE source_id IN ('traceA','traceB')"
                 ).fetchone()
             )
+
+    def test_weight_validation_and_override(self):
+        defaults = retrieval.weights()
+        self.assertEqual(defaults["dense_card"], 1.0)
+        self.assertEqual(defaults["keyword"], 0.8)
+        overridden = retrieval.weights({"keyword": 4.0, "document": 0.0})
+        self.assertEqual(overridden["keyword"], 4.0)
+        self.assertEqual(overridden["document"], 0.0)
+        self.assertEqual(overridden["dense_card"], 1.0)
+        with self.assertRaises(ValueError):
+            retrieval.weights({"bogus": 1.0})
+        with self.assertRaises(ValueError):
+            retrieval.weights({"keyword": -0.1})
+        with self.assertRaises(ValueError):
+            retrieval.weights({"keyword": True})
+        with self.assertRaises(ValueError):
+            retrieval.weights({"keyword": float("nan")})
+        with self.assertRaises(ValueError):
+            retrieval.weights({"keyword": float("inf")})
+        with self.assertRaises(ValueError):
+            retrieval.weights({"keyword": float("-inf")})
+        with self.assertRaises(ValueError):
+            retrieval.weights(["keyword"])
+
+    def test_weight_override_flows_through_semantic_search(self):
+        self.put("pending", "ExactCase new term.")
+        with patch.object(
+            embedding,
+            "get_encoder",
+            side_effect=embedding.EmbeddingUnavailable("offline"),
+        ):
+            report = semantic.search(
+                self.db, "ExactCase", graph_rank={}, weights={"keyword": 5.0}
+            )
+        self.assertEqual(report["hits"][0]["match"], ["keyword"])
+        self.assertAlmostEqual(report["hits"][0]["rrf_score"], 5.0 / 61)
+        with self.assertRaises(ValueError):
+            semantic.search(self.db, "ExactCase", graph_rank={}, weights={"bogus": 1.0})
 
 
 if __name__ == "__main__":

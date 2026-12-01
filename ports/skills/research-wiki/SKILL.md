@@ -9,6 +9,7 @@ description: 检索本地研究经验库，按原文核对论文，保存或取�
 - 想保存选中的文字，用 `wiki_ingest` 的 `import`，给出稳定的 `source_id`。更新原文时沿用该 ID，并用刚读到的版本核验并发修改。已配置导入目录时，先查 `wiki_query.import_scopes`，再用 `wiki_ingest.import_file` 提交目录序号与相对路径。
 - 用户要求把讨论要点存到某篇论文下时，先匹配论文，重名或无法确认时请用户指定。用 `wiki_query.read` 取得论文 `source_id` 和当前 `digest`，用 `wiki_ingest.discussion_save` 提交 `paper_id`、`paper_digest` 和选定要点 `content`。分别标注有原文依据的内容、讨论判断和待核对问题。已经核对的原文注明位置。只登记用户指定的内容，失败执行轨迹留在原实验目录。修改一条已有要点时附上该笔记的 `source_id` 和当前 `expected_digest`。
 - 用户要求带上某篇论文之前的讨论时，用 `wiki_query.discussion_notes` 列出该论文的笔记，再读与问题有关的几条。论文版本发生变化时先重查引用位置，按新版核对的要点另存一条。回答保留讨论判断与论文原文的出处。
+- 用户想理清论文引用脉络时，用 `wiki_query.paper_lineage` 或 `paper_relations`。按基准和实验设置筛选用 `paper_matrix`，需要追踪概念到原文时用 `paths`。把文献报告的同名基准和可比条件分别说明。
 - 要提炼新来源，按 `progress` 的待处理位置 `read`，把精确引文、范围和该段回执传给 `checkpoint`。覆盖全文后才 `finalize`。这些条目显示为待复核。只登记原文的请求到导入完成即可。
 - 查看「任务」的跨端进度用 `wiki_query.job_status`。手动继续提炼时，用 `wiki_query.extraction_targets` 找待处理来源。重试 DSH 记录的失败项时设置 `retry: true`，按该来源已有覆盖度续跑。
 - 用户要求续扫论文分歧时，用 `wiki_jobs.scan_next` 获取待处理论文、当前修订和候选证据。逐组核对是否回答同一个可检验问题，核实任务、数据、指标、基线和预算，并保留证据的限制。共享术语、不同任务的绝对分数、显著和不显著都不足以证明结果相反。只使用提供的证据，未知条件填 `unknown`。可按返回的来源、修订和证据序号回查原文。

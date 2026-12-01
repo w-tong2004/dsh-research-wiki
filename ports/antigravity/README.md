@@ -1,12 +1,12 @@
 # Antigravity（反重力）安装与使用
 
-在 Antigravity 桌面版左侧 **Plugins → 研究经验库** 点开全页，可以浏览资料、搜索原文、查看证据与关系图。切回聊天后，左侧入口会保留。
+在 Antigravity 桌面版左侧 **Plugins → 研究经验库** 点开全页，可以浏览资料、搜索原文、查看证据与文献脉络。切回聊天后，左侧入口会保留。
 
 ## 安装
 
 准备 Node.js 22+、Python 3.10+ 和支持 MCP Apps 的 Antigravity 桌面版。左侧入口已在 Windows 上的 Antigravity 2.36.0 实测。已有符合要求的 DSH 配套 Python 时，插件会优先复用。[Antigravity MCP Apps 文档](https://antigravity.google/docs/mcp-apps/)
 
-1. 按[构建指南](https://github.com/w-tong2004/dsh-research-wiki/blob/main/docs/development.md#构建-codex-与-antigravity-安装目录)生成 0.11.0 安装目录，或[下载已发布的 Antigravity 0.10.0 ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.10.0/research-wiki-antigravity-0.10.0.zip)并解压。得到的 `research-wiki` 文件夹内应能直接看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。
+1. 按[构建指南](https://github.com/w-tong2004/dsh-research-wiki/blob/main/docs/development.md#构建-codex-与-antigravity-安装目录)生成 0.12.0 安装目录，或[下载已发布的 Antigravity 0.10.0 ZIP](https://github.com/w-tong2004/dsh-research-wiki/releases/download/v0.10.0/research-wiki-antigravity-0.10.0.zip)并解压。得到的 `research-wiki` 文件夹内应能直接看到 `plugin.json`、`mcp_config.json`、`server.mjs` 和 `browser.html`。
 2. 退出 Antigravity。在 Windows 文件资源管理器的地址栏输入 `%USERPROFILE%\.gemini\config\plugins`，把整个 `research-wiki` 文件夹复制进去。首次安装可创建缺少的目录。升级时覆盖同名插件文件。如果曾修改 `mcp_config.json`，先记录自定义设置，覆盖后重新填入。
 3. 核对最终路径是 `%USERPROFILE%\.gemini\config\plugins\research-wiki\plugin.json`。用平时的快捷方式重新打开 Antigravity。
 
@@ -31,11 +31,11 @@ agy plugin list --json
 
 在桌面版对话中说 **打开研究经验库**，也可以在对话旁浏览。需要添加、修改或删除来源时，在可写对话中说明具体内容和来源编号。移除库内来源后，磁盘上的原始导入文件仍可在原位置找到。
 
-在 0.11.0 的可写对话中说“把刚才关于《论文题目》的三个要点存到这篇论文下面”，保存关联笔记。之后可从论文详情的「讨论要点」读回，也可在对话中请求读回。
+在 0.12.0 的可写对话中说“把刚才关于《论文题目》的三个要点存到这篇论文下面”，保存关联笔记。之后可从论文详情的「讨论要点」读回，也可在对话中请求读回。
 
-## 从关系图回到原文
+## 从引用和分歧回到原文
 
-在 **Plugins → 研究经验库 → 关系图** 切换 2D 或 3D。选中节点后可以按一跳或两跳加载邻居。点击关系边看摘录，再点「查看这段原文」跳转到原文高亮处。
+从「文献脉络」查看论文引用与分歧，或切换到综述矩阵按主题、基准和报告条件筛选。论文详情按上游参考、下游跟进、实验对照展示关联。有原文位置时可点击高亮。
 
 ## 在任务页查看和续跑
 

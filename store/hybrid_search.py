@@ -3,16 +3,8 @@
 from collections import defaultdict
 import json
 
-from . import embedding, graph_search, hybrid_index, library, revisions, vector_search
+from . import embedding, graph_search, hybrid_index, library, retrieval, revisions, vector_search
 
-_WEIGHTS = {
-    "document": 0.6,
-    "dense_card": 1.0,
-    "dense_span": 1.0,
-    "learned_sparse": 0.9,
-    "graph": 0.8,
-    "keyword": 0.8,
-}
 _LEVELS = ("L0_doc", "L1_card", "L2_span")
 
 
@@ -198,6 +190,7 @@ def search(
     rerank=True,
     paper_only=False,
     source_id=None,
+    weights=None,
 ):
     query = library._text(query, "query").strip()
     if len(query) > 2000:
@@ -205,6 +198,7 @@ def search(
     library._integer(limit, "limit", 1, 50)
     if source_id is not None:
         source_id = library._text(source_id, "source_id")
+    active = retrieval.weights(weights)
     details = []
     branches, backend, ranker_name = {}, None, None
     model = None
@@ -325,7 +319,7 @@ def search(
         for branch, hits in branches.items():
             for position, hit in enumerate(hits, 1):
                 ident = _key(hit)
-                scores[ident] += _WEIGHTS[branch] / (60 + position)
+                scores[ident] += active[branch] / (60 + position)
                 matches[ident].append(branch)
                 if ident not in candidates:
                     candidates[ident] = hit

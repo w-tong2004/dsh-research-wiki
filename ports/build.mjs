@@ -11,7 +11,7 @@ const core = dirname(here)
 const output = resolve(process.argv[2] || join(core, 'dist', 'local-ports'))
 const hosts = ['codex', 'antigravity']
 const storeModules = `auto_disagreements batch cancellation ccfa_audit ccfa_builtin embedding evidence experience extraction
-files graph_overview graph_search graph_ui grounding hybrid_index hybrid_search keyword_index knowledge library ontology pdf_ast revisions
+files graph_overview graph_search graph_ui grounding hybrid_index hybrid_search keyword_index knowledge library ontology paper_matrix paper_relations pdf_ast revisions
 semantic trajectory vector_search wiki_compiler`.split(/\s+/)
 async function buildServer(host) {
   return build({

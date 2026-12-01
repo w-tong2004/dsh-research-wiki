@@ -132,7 +132,7 @@ export function createWorkbench(React, request) {
   const directions = {
     sources: 'M4 4h6v7H4zm10 0h6v7h-6zM4 15h6v5H4zm10 0h6v5h-6z',
     differences: 'M5 6h14m-7 0v13m-7-7 3-6 3 6m2 0 3-6 3 6M8 19h8',
-    graph: 'M6 6l12 4M6 6l2 12m10-8L8 18M4 6h4m6 4h6M6 18h4',
+    lineage: 'M6 6l12 4M6 6l2 12m10-8L8 18M4 6h4m6 4h6M6 18h4',
     hub: 'M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
     cards: 'M4 9h13v11H4zm3-4h13v11M8 13h5',
     jobs: 'M7 5H4v15h16V5h-3M9 4h6v4H9zm-1 8 2 2 5-4m-7 7h8',

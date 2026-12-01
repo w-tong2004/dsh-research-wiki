@@ -37,3 +37,7 @@ class LayoutEvidenceTests(unittest.TestCase):
         result = prepare_candidates("搜\n索比对", 20, [], [finding("搜索比对")])
         self.assertEqual(result["entries"][0]["evidence"], "搜\n索比对")
         self.assertEqual(result["entries"][0]["evidence_start"], 20)
+
+
+if __name__ == "__main__":
+    unittest.main()

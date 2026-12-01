@@ -17,7 +17,7 @@ const chrome = [process.env.WIKI_TEST_CHROMIUM,
 ].find(path => path && existsSync(path))
 
 // Runs inside an opaque-origin, script-only iframe, just like an MCP App view.
-async function clickThrough(withoutWebGL) {
+async function clickThrough() {
   const wait = async (predicate, label) => {
     for (let i = 0; i < 240; i++) {
       const value = predicate()
@@ -34,37 +34,12 @@ async function clickThrough(withoutWebGL) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  const finder = () => document.querySelector('input[aria-label="搜索图中节点"]')
   const searchBox = () => document.querySelector('input[aria-label="搜索经验库"]')
   const searchMode = name => [...document.querySelectorAll('[aria-label="检索方式"] button')].find(button => button.innerText === name)
-  const mode = name => [...document.querySelectorAll('[aria-label="全库概览图模式"] button')].find(button => button.innerText === name)
-  const three = () => document.querySelector('[data-renderer="3d"] canvas')
-  const relation = id => document.querySelector('[data-graph-edge="' + id + '"]')
-  const inspector = () => document.querySelector('[aria-label="关系证据"]')
   const zoteroButtons = () => [...document.querySelectorAll('button')]
     .filter(button => button.innerText === '在 Zotero 中打开')
-  const selectNode = async name => {
-    type(finder(), name)
-    const match = await wait(() => [...document.querySelectorAll('[aria-label="图内节点搜索结果"] button')]
-      .find(button => button.innerText === name), name)
-    match.click()
-  }
   try {
     await includes('示例草稿')
-    if (withoutWebGL) {
-      await click('关系图')
-      await wait(() => mode('3D'), '3D option before WebGL check')
-      mode('3D').click()
-      await includes('当前环境无法使用 3D 图，已切换到 2D。')
-      expect(mode('3D').disabled, '3D still enabled without WebGL')
-      expect(mode('2D').getAttribute('aria-pressed') === 'true' && !three(), '2D fallback did not take effect')
-      expect(document.querySelector('.rw-network canvas'), '2D canvas missing after 3D fallback')
-      await selectNode('合成研究领域')
-      await click('展开子社区')
-      await wait(() => relation('relation-domain'), 'community expansion after WebGL fallback')
-      parent.postMessage({ fixtureResult: 'passed' }, '*')
-      return
-    }
     expect(!document.documentElement.scrollWidth || document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow')
     expect(document.documentElement.style.colorScheme === 'dark', 'host theme ignored')
     expect(document.documentElement.style.getPropertyValue('--color-text-primary') === '#ddeeff', 'host token ignored')
@@ -103,27 +78,15 @@ async function clickThrough(withoutWebGL) {
     await click('‹ 返回')
     await includes('发布摘要')
     expect(!zoteroButtons().length, 'unlinked source exposes Zotero launch')
-    const localGraph = await wait(() => document.querySelector('.rw-graph-local > summary'), 'local graph on source detail')
-    localGraph.click()
-    await wait(() => document.querySelector('[data-graph-edge="relation-11"]'), 'one-hop relation')
-    expect(!document.querySelector('[data-graph-edge="relation-12"]'), 'two-hop relation shown at one hop')
-    await click('两跳')
-    await wait(() => document.querySelector('[data-graph-edge="relation-12"]'), 'two-hop relation')
-    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'local graph caused horizontal overflow')
-    document.querySelector('[data-graph-edge="relation-12"]').click()
-    await wait(() => inspector()?.innerText.includes('待重新核对的引文'), 'stale quote in inspector')
-    expect(![...inspector().querySelectorAll('button')].some(button => !button.disabled && button.innerText.includes('查看这段原文')),
-      'stale quote opened an unverified text position')
-    await click('返回节点详情')
-    document.querySelector('[data-graph-edge="relation-11"]').click()
-    await wait(() => inspector()?.innerText.includes('旧版原文'), 'archived quotation in inspector')
-    await click('查看这段原文')
-    await wait(() => document.querySelector('mark')?.textContent === '旧版原文', 'highlighted archived graph quotation')
-    await click('关联证据')
-    const readerGraph = await wait(() => document.querySelector('.rw-reader-evidence .rw-graph-local > summary'), 'local graph in reader sidebar')
-    readerGraph.click()
-    await wait(() => document.querySelector('.rw-reader-evidence [data-graph-edge="relation-11"]'), 'relation in reader sidebar')
+    await includes('上游参考')
+    await includes('下游跟进')
+    await includes('实验对照')
+    await includes('引用基础论文')
+    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'associated citations caused horizontal overflow')
+    await click('在引文脉络中查看')
+    await includes('围绕 已发布论文')
     await click('‹ 返回')
+    await includes('发布摘要')
     await click('阅读已发布原文')
     await includes('旧版原文')
     await click('阅读最新原文')
@@ -138,6 +101,12 @@ async function clickThrough(withoutWebGL) {
     await click('‹ 返回')
     await click('混合检索')
     await includes('没有找到匹配证据')
+    await click('追踪多跳证据')
+    await wait(() => document.querySelector('.rw-path-graph')?.innerText.includes('记忆检索'), 'structured evidence path')
+    await click('查看原文')
+    await wait(() => document.querySelector('mark')?.textContent === '旧版原文', 'highlighted original from evidence path')
+    await click('‹ 返回')
+    await click('‹ 返回')
     searchMode('关键词').click()
     const zoteroSearch = searchBox()
     type(zoteroSearch, 'Zotero 测试')
@@ -160,69 +129,34 @@ async function clickThrough(withoutWebGL) {
     await includes('草稿命中')
     searchMode('语义找论文').click()
     await includes('当前未找到匹配论文')
-    await click('关系图')
-    await wait(finder, 'global graph search')
-    expect(mode('2D').getAttribute('aria-pressed') === 'true', 'overview did not start in 2D')
-    const graphOptions = document.querySelector('.rw-network-options')
-    expect(graphOptions && !graphOptions.open, 'advanced graph options should start collapsed')
-    expect(!document.querySelector('[aria-label="邻域范围"]'), 'hop selectors appeared before selecting a node')
-    graphOptions.querySelector('summary').click()
-    expect(document.querySelector('[aria-label="搜索全库关系"]').getClientRects().length > 0, 'advanced graph search is unreachable')
-    graphOptions.querySelector('summary').click()
-    expect(!relation('relation-domain'), 'community was loaded before expansion')
-    mode('3D').click()
-    const canvas = await wait(three, 'initialized 3D canvas')
-    const gl = canvas.getContext('webgl2')
-    expect(gl && !gl.isContextLost(), '3D did not initialize a real WebGL context')
-    await selectNode('合成研究领域')
-    await click('展开子社区')
-    await wait(() => relation('relation-domain'), 'expanded subcommunity relation')
-    parent.postMessage({ fixtureWideCanvas: true }, '*')
-    await wait(() => innerWidth >= 900 && canvas.getBoundingClientRect().width > 460, 'wide canvas for projected edge selection')
-    canvas.scrollIntoView({ block: 'center' })
-    document.querySelector('[aria-label="适应画布"]').click()
-    const stage = canvas.closest('[data-renderer="3d"]')
-    const scene = canvas.parentElement
-    let attempts = 0
-    const clickCascade = await wait(() => {
-      const labels = [...stage.querySelectorAll('.rw-network-three-label')]
-      const root = labels.find(label => label.textContent === '合成研究领域')?.getBoundingClientRect()
-      const child = labels.find(label => label.textContent === '合成子社区')?.getBoundingClientRect()
-      if (++attempts % 24 === 0) document.querySelector('[aria-label="向右旋转"]').click()
-      if (!root || !child || Math.hypot(root.x - child.x, root.y - child.y) < 32) return
-      // With only one link visible, its midpoint is between the two projected endpoint labels.
-      const position = { clientX: (root.x + child.x) / 2 - 8, clientY: (root.y + child.y) / 2 + 8,
-        bubbles: true, pointerType: 'mouse', button: 0 }
-      scene.dispatchEvent(new PointerEvent('pointermove', position))
-      if (!scene.querySelector('.float-tooltip-kap')?.textContent.includes('上层概念')) return
-      return position
-    }, 'ray-picked hierarchy edge in the 3D canvas')
-    scene.dispatchEvent(new PointerEvent('pointerdown', clickCascade))
-    scene.dispatchEvent(new PointerEvent('pointerup', clickCascade))
-    await wait(() => inspector()?.innerText.includes('上层概念'), '3D canvas selected the original edge')
-    await click('返回节点详情')
-    await selectNode('合成子社区')
-    await click('展开相邻关系')
-    await wait(() => relation('relation-member'), 'expanded community concept')
-    await selectNode('合成方法')
-    await click('展开相邻关系')
-    await wait(() => relation('relation-11'), 'one-hop paper relation')
-    expect(!document.body.innerText.includes('两跳研究空白'), 'two-hop neighbor present before expansion')
-    await click('两跳')
-    await click('展开相邻关系')
-    await includes('两跳研究空白')
-    expect(canvas === three(), 'graph expansion recreated the WebGL canvas')
-    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'global graph caused horizontal overflow')
-    relation('relation-11').click()
-    await wait(() => inspector()?.innerText.includes('旧版原文'), '3D graph opened versioned evidence')
-    mode('2D').click()
-    await wait(() => !three(), 'returned to 2D')
-    expect(inspector()?.innerText.includes('旧版原文'), 'switch to 2D lost selected relation evidence')
-    mode('3D').click()
-    await wait(three, 'reopened 3D canvas')
-    expect(inspector()?.innerText.includes('旧版原文'), 'switch to 3D lost selected relation evidence')
-    await click('查看这段原文')
-    await wait(() => document.querySelector('mark')?.textContent === '旧版原文', 'highlighted evidence from the 3D overview')
+    await click('文献脉络')
+    await wait(() => document.querySelector('.rw-paper-chart [data-paper="prior"]'), 'foundation paper card')
+    expect(!document.querySelector('canvas'), 'the paper-only overview loaded a canvas')
+    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'lineage caused horizontal overflow')
+    const clickEdge = async kind => (await wait(() => document.querySelector('[data-relation-kind="' + kind + '"] .rw-paper-hit'), kind + ' edge'))
+      .dispatchEvent(new MouseEvent('click',{bubbles:true}))
+    await clickEdge('citation')
+    await wait(() => document.querySelector('[aria-label="关系证据"]')?.innerText.includes('旧版原文'), 'reference quote')
+    await click('查看参考文献原文')
+    await wait(() => document.querySelector('mark')?.textContent === '旧版原文', 'highlighted citation from lineage')
+    await click('‹ 返回')
+    await clickEdge('disagreement')
+    await includes('预算不同')
+    await wait(() => {
+      const drawer = document.querySelector('[aria-label="关系证据"]')
+      return drawer?.innerText.includes('旧版原文') && drawer.innerText.includes('基础论文原句')
+    }, 'grounded excerpts from both sides of the disagreement')
+    await click('综述矩阵')
+    await includes('LoCoMo')
+    await includes('引用基础论文')
+    expect(document.documentElement.scrollWidth <= innerWidth + 1, 'survey caused horizontal overflow')
+    await click('LoCoMo')
+    await wait(() => document.querySelector('[aria-label="矩阵证据"]')?.innerText.includes('旧版原文'), 'benchmark evidence')
+    await click('按此基准筛选')
+    await wait(() => {
+      const matrix = document.querySelector('.rw-matrix-table')
+      return matrix?.innerText.includes('已发布论文') && !matrix.innerText.includes('引用基础论文')
+    }, 'benchmark filtering')
     await click('更多')
     await click('研究课题')
     await includes('浏览器测试课题')
@@ -266,10 +200,6 @@ function hostScript(expectedVersion) {
     await fetch('/result', { method: 'POST', body: JSON.stringify({ result, methods, peak, zoteroLaunches }) })
   }
   addEventListener('message', async ({ data: msg, source }) => {
-    if (msg.fixtureWideCanvas === true && source === iframe.contentWindow) {
-      iframe.style.width = '930px'
-      return
-    }
     if (source !== iframe.contentWindow) return
     if (msg.fixtureResult) return finish(msg.fixtureResult)
     if (!msg.method) return
@@ -327,18 +257,17 @@ function fixture(getScanRemaining) {
     ready: { source_id: 'ready-discussion', digest: '5'.repeat(64), title: '已发布论文讨论要点', preview: '已发布论文讨论摘要', paper_changed: true },
   }
   const full = '第一段原文' + '换行正文。\n'.repeat(1600) + '关键词' + '最后一段原文'
-  const sourceNode = { id: 'source:ready', type: 'source', label: sources[1].title, source_id: 'ready', digest: sources[1].published_digest, paper_count: 1 }
-  const methodNode = { id: 'method:fixture', type: 'method', label: '合成方法', paper_count: 1 }
-  const problemNode = { id: 'problem:fixture', type: 'problem', label: '合成问题', paper_count: 1 }
-  const domainNode = { id: 'domain:fixture', type: 'domain', layer: 'domain', label_type: 'problem', label: '合成研究领域', paper_count: 1, expandable: true }
-  const communityNode = { id: 'community:fixture', type: 'community', layer: 'community', label_type: 'problem', label: '合成子社区', paper_count: 1,
-    hierarchy_parent_ids: [domainNode.id], expandable: true }
-  const gapNode = { id: 'gap:fixture', type: 'gap', label: '两跳研究空白', paper_count: 1 }
-  const directRelation = { id: 'relation-11', source: sourceNode.id, target: methodNode.id, type: 'uses', directed: true, support_count: 1 }
-  const secondRelation = { id: 'relation-12', source: methodNode.id, target: problemNode.id, type: 'related', directed: false, support_count: 1 }
-  const domainRelation = { id: 'relation-domain', source: communityNode.id, target: domainNode.id, type: 'subtopic_of', directed: true, support_count: 1 }
-  const memberRelation = { id: 'relation-member', source: methodNode.id, target: communityNode.id, type: 'member_of', directed: true, support_count: 1 }
-  const gapRelation = { id: 'relation-gap', source: sourceNode.id, target: gapNode.id, type: 'identifies_gap', directed: true, support_count: 1 }
+  const currentPaper = {...sources[1], digest:sources[1].published_digest, published:true,
+    depth:1, year:2025, theme_id:'retrieval', theme:'记忆检索', cited_by_count:0}
+  const foundation = {source_id:'prior', title:'引用基础论文', kind:'paper', status:'ready',
+    digest:'6'.repeat(64), published:true, depth:0, year:2024, theme_id:'retrieval', theme:'记忆检索', cited_by_count:1}
+  const citation = {source_id:currentPaper.source_id, target_id:foundation.source_id, digest:currentPaper.digest,
+    quote:'旧版原文', start:0, end:4, page:1, cyclic:false}
+  const comparison = {source_id:currentPaper.source_id, target_id:foundation.source_id,
+    disagreement_id:'paper-compare', title:'检索预算对照', status:'different_conditions',
+    effective_status:'different_conditions', conditions:{budget:{assessment:'different',detail:'预算不同'}}}
+  const evidence = {source_id:currentPaper.source_id, digest:currentPaper.digest, title:currentPaper.title,
+    evidence:'旧版原文', evidence_start:0, evidence_page:1, ordinal:0}
   let firstDifferences = true
   return ({ action, args }) => {
     switch (action) {
@@ -368,46 +297,23 @@ function fixture(getScanRemaining) {
         return { entries: [], summaries: [], raw_hits: [{ ...sources[0], title: '草稿命中', passage: '关键词', match_offset: full.indexOf('关键词') }] }
       case 'hybrid_search': return { channels: ['keyword'], hits: [] }
       case 'discover': return { papers: [] }
-      case 'graph': return { nodes: [], edges: [] }
-      case 'graph_hierarchy': return { overview: true, hierarchical: true, nodes: [domainNode], edges: [],
-        source_count: 1, total_sources: 1, visible_source_count: 0, total_nodes: 1, next_offset: null, truncated: false }
-      case 'graph_neighbors': {
-        if (args.node_id === domainNode.id) {
-          assert.equal(args.depth, 1)
-          return { root_id: domainNode.id, depth: 1, nodes: [domainNode, communityNode], edges: [domainRelation],
-            total_neighbors: 1, next_offset: null, truncated: false }
-        }
-        if (args.node_id === communityNode.id) {
-          assert.equal(args.depth, 1)
-          return { root_id: communityNode.id, depth: 1, nodes: [communityNode, methodNode], edges: [memberRelation],
-            total_neighbors: 1, next_offset: null, truncated: false }
-        }
-        if (args.node_id === methodNode.id) {
-          assert.ok([1, 2].includes(args.depth))
-          const nodes = [methodNode, sourceNode, communityNode]
-          const edges = [directRelation, memberRelation]
-          if (args.depth === 2) { nodes.push(gapNode); edges.push(gapRelation) }
-          return { root_id: methodNode.id, depth: args.depth, nodes, edges,
-            total_neighbors: nodes.length - 1, next_offset: null, truncated: false }
-        }
-        assert.equal(args.node_id ?? args.name, args.node_id ? sourceNode.id : sourceNode.source_id)
-        assert.ok([1, 2].includes(args.depth))
-        const nodes = [sourceNode, methodNode]
-        const edges = [directRelation]
-        if (args.depth === 2) { nodes.push(problemNode); edges.push(secondRelation) }
-        return { root_id: sourceNode.id, nodes, edges, total_neighbors: nodes.length - 1, next_offset: null, truncated: false }
-      }
-      case 'graph_edge_evidence':
-        if (args.edge_id === domainRelation.id) return { edge: domainRelation, total: 0, next_offset: null, items: [] }
-        if (args.edge_id === secondRelation.id) return { edge: secondRelation, total: 1, next_offset: null, items: [{
-          source_id: sourceNode.source_id, digest: sourceNode.digest, title: sourceNode.label, evidence: '待重新核对的引文',
-          evidence_start: 0, evidence_end: 7, evidence_state: 'stale', issue: 'entry_changed',
-        }] }
-        assert.equal(args.edge_id, directRelation.id)
-        return { edge: directRelation, total: 1, next_offset: null, items: [{
-          source_id: sourceNode.source_id, digest: sourceNode.digest, title: sourceNode.label, evidence: '旧版原文',
-          evidence_start: 0, evidence_end: 4, evidence_state: 'archived',
-        }] }
+      case 'paper_lineage': return {papers:[foundation,currentPaper], citations:[citation], disagreements:[comparison],
+        total_papers:2, focus_source_id:args.source_id ?? null, omitted_citations:0, cyclic_citations:0}
+      case 'paper_relations': return {paper:currentPaper, upstream:[{paper:foundation,citation}], downstream:[],
+        disagreements:[{...comparison,paper:foundation}], counts:{upstream:1,downstream:0,disagreements:1}, next_offset:null}
+      case 'paper_matrix': return {rows:[{...currentPaper,theme:'retrieval',benchmarks:[{id:'locomo',label:'LoCoMo',evidence:[evidence]}],
+        mechanisms:[],disagreement_count:1,project_ids:['p']},
+        ...(!args.benchmark ? [{...foundation,theme:'retrieval',benchmarks:[],mechanisms:[],project_ids:[]}] : [])],
+        themes:[{id:'retrieval',label:'记忆检索',count:args.benchmark ? 1 : 2}],benchmarks:[{id:'locomo',label:'LoCoMo',count:1}],
+        conditions:[], total:args.benchmark ? 1 : 2, offset:args.offset,limit:24,next_offset:null}
+      case 'read_disagreement': return {...comparison, entries:[
+        {source_id:currentPaper.source_id,entry:evidence},
+        {source_id:foundation.source_id,entry:{...evidence,source_id:foundation.source_id,digest:foundation.digest,
+          title:foundation.title,evidence:'基础论文原句'}},
+      ]}
+      case 'paths': return {entries:[{...evidence,path:['problem:memory','source:ready']}], nodes:[
+        {id:'problem:memory',type:'problem',label:'记忆检索'},{id:'source:ready',type:'source',label:currentPaper.title},
+      ], edges:[{source:'problem:memory',target:'source:ready',type:'grounded_in'}]}
       case 'ccfa_project': return { items: [{ project_id: 'p', title: '浏览器测试课题', public_terms: [] }] }
       case 'ccfa_claim': case 'experience_list': case 'ccfa_exemplar': return { items: [] }
       case 'list_disagreements':
@@ -418,7 +324,7 @@ function fixture(getScanRemaining) {
   }
 }
 
-async function checkIframe(t, withoutWebGL = false) {
+async function checkIframe(t) {
   const page = await buildBrowserHtml()
   const profile = await mkdtemp(join(tmpdir(), 'research-wiki-iframe-'))
   let scanRemaining = 2
@@ -438,15 +344,14 @@ async function checkIframe(t, withoutWebGL = false) {
     if (req.url === '/view') {
       res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
       const end = page.lastIndexOf('</body>')
-      return res.end(page.slice(0, end) + '<script>(' + clickThrough + ')(' + withoutWebGL + ')</script>' + page.slice(end))
+      return res.end(page.slice(0, end) + '<script>(' + clickThrough + ')()</script>' + page.slice(end))
     }
     res.end('<!doctype html><meta charset="utf-8"><iframe sandbox="allow-scripts" style="width:340px;height:490px"></iframe><script>(' + hostScript +
       ')(' + JSON.stringify(project.version) + ')</script>')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const graphics = withoutWebGL ? ['--disable-webgl'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-  const browser = spawn(chrome, ['--headless', '--window-size=1000,650', ...graphics, '--disable-dev-shm-usage',
+  const browser = spawn(chrome, ['--headless', '--window-size=1000,650', '--disable-webgl', '--disable-dev-shm-usage',
     '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile,
     'http://127.0.0.1:' + server.address().port], { windowsHide: true, stdio: 'ignore' })
   browser.once('error', error => finished.reject(error))
@@ -463,19 +368,13 @@ async function checkIframe(t, withoutWebGL = false) {
   const { result, methods, peak, zoteroLaunches } = await finished.promise
   assert.equal(result, 'passed')
   assert.ok(peak <= 3, `host had ${peak} simultaneous reads`)
-  assert.equal(zoteroLaunches, withoutWebGL ? 0 : 1)
+  assert.equal(zoteroLaunches, 1)
   const expectedMethods = ['ui/initialize', 'ui/notifications/initialized', 'ui/notifications/size-changed', 'tools/call']
-  if (!withoutWebGL) expectedMethods.push('ui/message')
+  expectedMethods.push('ui/message')
   for (const expected of expectedMethods) {
     assert.ok(methods.includes(expected), expected)
   }
 }
 
 const browserTest = { skip: !chrome && 'WIKI_TEST_CHROMIUM can point to a Chromium executable', timeout: 60000 }
-test('interactive wiki expands the 3D overview and opens versioned originals through MCP Apps', browserTest, async t => {
-  await checkIframe(t)
-})
-
-test('overview keeps community expansion available when WebGL is unavailable', browserTest, async t => {
-  await checkIframe(t, true)
-})
+test('narrow MCP App shows the citation lineage, survey matrix and revision-pinned originals', browserTest, checkIframe)
