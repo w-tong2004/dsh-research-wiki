@@ -6,7 +6,7 @@ import re
 import struct
 from collections import defaultdict
 
-from . import embedding, keyword_index, library, search_records as records
+from . import embedding, keyword_index, library, reading_search, search_records as records
 from . import search_index as index
 from .cancellation import check_cancelled
 
@@ -39,31 +39,6 @@ def _literal_record(main, src, content, left, right):
     start, end = max(lo, left - 110), min(hi, right + 180)
     quote = content[start:end]
     return records.Record("passage", str(start), quote, start, end, quote)
-
-
-_IDENTIFIER = re.compile(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*")
-
-
-def _named_papers(catalogue, query):
-    """Recognize rare method/benchmark identifiers in actual paper titles, using no paper-specific dictionary."""
-    words = set(_IDENTIFIER.findall(query))
-    if not words:
-        return set()
-    matches = defaultdict(set)
-    for sid, src in catalogue.items():
-        if src["kind"] != "paper":
-            continue
-        title = src["title"]
-        tokens = {t.casefold():t for t in _IDENTIFIER.findall(title)}
-        for word in words:
-            token = tokens.get(word.casefold())
-            if not token or len(token) < 3 or token.isdigit():
-                continue
-            distinct = token.isupper() or re.search(r"[a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z]", token)
-            named_prefix = bool(re.match(re.escape(token) + r"\s*[:：]", title, re.I))
-            if distinct or named_prefix:
-                matches[word].add(sid)
-    return {sid for group in matches.values() if len(group) <= 3 for sid in group}
 
 
 def _lexical(main, catalogue, query, scope, source_id, members, exact, pool):
@@ -225,7 +200,7 @@ def _cross_source_window(pools, found, query, limit):
     return [*literal, *window][:budget]
 
 
-def _rank_evidence(query, catalogue, lists, limit, rerank, result, broad=False):
+def _rank_evidence(query, catalogue, lists, limit, rerank, result, broad=False, reading=None):
     scores, found, matches = {}, {}, {}
     pools = defaultdict(list)
     for channel, candidates in lists:
@@ -235,7 +210,8 @@ def _rank_evidence(query, catalogue, lists, limit, rerank, result, broad=False):
             key = (sid, record.target, record.ref)
             contribution = (1.25 if channel == "dense" else 1.) / (30 + rank)
             scores[key] = scores.get(key, 0) + contribution
-            found[key] = record
+            if key not in found:
+                found[key] = record
             matches.setdefault(key, []).append(channel)
             pools[(channel, record.target)].append(key)
     order = sorted(scores, key=lambda k: (-scores[k], k))
@@ -253,17 +229,35 @@ def _rank_evidence(query, catalogue, lists, limit, rerank, result, broad=False):
         window = list(dict.fromkeys([*selected, *order]))[:budget]
         if broad:
             window = _cross_source_window(pools, found, query, limit) or window
+        if reading:
+            queues = [pools["outline","passage"][:9],pools["dense","passage"][:7],
+                      pools["dense","entry"][:5],pools["keyword","entry"][:3]]
+            nominated = [q[i] for i in range(9) for q in queues if i<len(q)]
+            window = []
+            for key in dict.fromkeys([*nominated,*order]):
+                if any(key[0]==k[0] and reading_search.overlap(found[key],found[k]) for k in window):
+                    continue
+                window.append(key)
+                if len(window)>=min(26,max(19,limit*2)): break
         texts = [catalogue[key[0]]["title"]+"\n"+found[key].text for key in window]
         if broad:
             # A finding's leading claim and its original quote are independently useful.
             # Bound long excerpts so cross-paper evidence selection remains interactive.
             texts = [catalogue[key[0]]["title"][:140]+"\n"+found[key].text[:520] for key in window]
-        logits = model.score(query, texts)
+        if reading:
+            texts = [found[key].text[:940] for key in window]
+        logits = model.score(reading.for_model() if reading else query, texts)
         if len(logits) != len(window):
             raise ValueError("Incomplete reranker output")
         reranked = sorted(zip(window, logits), key=lambda pair: (-float(pair[1]), -scores[pair[0]]))
         window_set = set(window)
-        order = [k for k, score in reranked] + [k for k in order if k not in window_set]
+        semantic_order = [k for k, score in reranked]
+        if reading and pools["outline","passage"]:
+            # Retain a direct text/outline match alongside semantic results. A general
+            # similarity model often ranks an abstract above the requested table or section.
+            direct = pools["outline","passage"][:2 if reading.section or reading.navigational() else 1]
+            semantic_order = list(dict.fromkeys([semantic_order[0],direct[0],*semantic_order[1:3],*direct[1:],*semantic_order[3:]]))
+        order = semantic_order + [k for k in order if k not in window_set and k not in semantic_order]
         result["reranker"] = model.model_id
     except embedding.EmbeddingUnavailable as exc:
         result["detail"] = (result["detail"] + " " + str(exc)).strip()
@@ -296,13 +290,36 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
             result["channels"] = ["keyword"] if topics else []
             return result
         members = records.scopes(main, topic_id)
-        named = _named_papers(catalogue, query) if scope in ("all","paper") and mode == "hybrid" and not source_id else set()
+        named, question = reading_search.source_mentions(catalogue,query,scope) if (
+            scope in ("all","paper") and mode == "hybrid" and not source_id) else (set(),query)
+        if named and scope=="all" and reading_search.READING_NOTE.search(query) and library._has_table(main,"paper_discussions"):
+            named.update(row[0] for row in main.execute(
+                "SELECT d.note_id FROM paper_discussions d WHERE d.paper_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(sorted(named)),)))
         focused = {sid:src for sid,src in catalogue.items() if sid in named and
                    (members is None or (sid,src["digest"]) in members)}
-        candidates = focused or catalogue
+        if named and members is not None and not focused:
+            result["detail"] = "指定的论文版本未选入当前课题。"
+            return result
+        candidates = focused if named else catalogue
+        reading_sources=focused
+        if mode=="hybrid" and source_id in catalogue and records.eligible(catalogue[source_id],scope,"passage",source_id,members):
+            reading_sources={source_id:catalogue[source_id]}
+        plan=reading_search.ReadingQuestion.parse(question) if reading_sources else None
+        # Broad requests like "how does this paper work" benefit from the original
+        # title and reviewed findings. Use question-only ranking for directed readings.
+        reading = plan if plan and plan.directed() else None
         broad = not focused and not source_id and scope in ("all","paper","note") and mode == "hybrid" and len(candidates)>1
-        lexical = _lexical(main, candidates, query, scope, source_id, members, mode == "exact", max(pool,100) if broad else pool)
+        model_query = reading.for_model() if reading else reading_search.diagnostic_query(query) if broad else query
+        lexical = _lexical(main, candidates, question if reading else query, scope, source_id, members, mode == "exact", max(pool,100) if broad else pool)
         lists = [("keyword", lexical)]
+        section_bounds = {}
+        if reading:
+            outlined, section_bounds = reading_search.structural(main,reading_sources,reading)
+            lists.append(("outline",outlined[:pool]))
+            if reading.section and not any(section_bounds.values()):
+                result["detail"] = "在所选资料的原文目录中未找到第 "+reading.section+" 节。"
+                return result
         active = index._generation(side, "active")
         if mode == "hybrid" and active and status["active_generation"] is not None:
             try:
@@ -310,7 +327,7 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
                     rerank = encoder is None
                 encoder = encoder or embedding.get_encoder()
                 if index._matches(active, records.library_identity(main), encoder):
-                    dense = _dense(side, active, main, candidates, encoder, query, scope, source_id, members, pool)
+                    dense = _dense(side, active, main, candidates, encoder, model_query, scope, source_id, members, pool)
                     lists.append(("dense", dense))
                     result.update(model=encoder.model_id, backend="sqlite-dense", semantic_available=True)
                 else:
@@ -319,14 +336,23 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
                 result["detail"] = str(exc)
         elif mode == "hybrid" and catalogue:
             result["detail"] = ("语义索引不可用：" + index_error if index_error else "语义索引尚未发布") + "，已按关键词检索。"
-        order, scores, found, matches = _rank_evidence(query, catalogue, lists, limit, rerank, result, broad)
+        if reading and reading.section:
+            topics = []
+            lists = [(channel, [(score, sid, rec) for score, sid, rec in items if rec.start is not None
+                                and any(a <= rec.start < rec.end <= b for a,b in section_bounds.get(sid, []))])
+                     for channel, items in lists]
+        order, scores, found, matches = _rank_evidence(model_query if broad else query, catalogue, lists, limit, rerank, result, broad,reading)
         ranked = []
+        shown = []
         for key in order:
+            if reading and any(key[0]==prior[0] and reading_search.overlap(found[key],found[prior]) for prior in shown):
+                continue
             hit = records.hit(main, catalogue[key[0]], found[key])
             if hit is None:
                 continue
             hit.update(rrf_score=scores[key], match=matches[key])
             ranked.append(hit)
+            shown.append(key)
             if len(ranked) == limit:
                 break
         for rank, (_, item) in enumerate(topics[:limit], 1):

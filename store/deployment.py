@@ -49,7 +49,7 @@ def resolved(configured):
 def check_request(path, action, args):
     """A freshly installed client can inspect an old master, but upgrading it requires a verified copy."""
     readonly = {"status", "read", "progress", "page", "search_v1", "search", "discover", "hybrid_search",
-                "capabilities", "job_status", "index_status", "discussion_notes", "sections", "paper_relations",
+                "capabilities", "job_status", "index_status", "discussion_notes", "sections", "paper_relations", "paper_lineage",
                 "source_export", "experience_export",
                 "project_materials", "project_compare", "project_export", "compare", "list_aliases",
                 "list_disagreements", "read_disagreement", "archive_list", "archive_export", "task_status", "vocabulary", "experience_list", "experience_resolve",

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from store import ccfa_builtin, knowledge, library, paper_relations
+from store import ccfa_builtin, knowledge, library, paper_lineage, paper_relations, workspace
 
 
 class PaperRelationsTest(unittest.TestCase):
@@ -40,6 +40,71 @@ class PaperRelationsTest(unittest.TestCase):
         self.assertIsNone(paper_relations.relations(self.db, "c", offset=1)["next_offset"])
 
 
+
+    def test_focused_map_pins_both_revisions_and_keeps_every_direction(self):
+        a, b, c = "Control System Foundations", "Measured Intervention Outcomes", "Evaluation under Resource Limits"
+        a_body = f"Measured result.\nReferences\n[1] {b}. 2022."
+        aid = self.publish("a", a, a_body)
+        bid = self.publish("b", b, f"Measured result.\nReferences\n[1] {a}. 2021.")
+        self.publish("c", c, f"Measured result.\nReferences\n[1] {b}. 2022.")
+        self.stage("body-only", "Paper Without Reference", f"We discussed {b}.")
+        self.stage("merged", "Merged Reference Example", f"References\n[1] {b}. {c}.")
+        first = paper_lineage.lineage(self.db, "a", aid, limit=1)
+        self.assertEqual(first["total_papers"], 2)
+        self.assertEqual(first["total_citations"], 2)
+        edge, = first["citations"]
+        self.assertEqual((edge["source_id"], edge["target_id"], edge["digest"], edge["target_digest"]),
+                         ("a", "b", aid, bid))
+        self.assertEqual(edge["quote"], a_body[edge["start"]:edge["end"]])
+        other, = paper_lineage.lineage(self.db, "a", aid, offset=first["next_offset"])["citations"]
+        self.assertEqual((other["source_id"], other["target_id"]), ("b", "a"))
+        self.assertEqual(paper_lineage.lineage(self.db, "b")["total_citations"], 3)
+        self.stage("duplicate", b, "Same title, distinct work.")
+        self.assertEqual(paper_lineage.lineage(self.db, "a")["total_citations"], 1)
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            paper_lineage.lineage(self.db)
+
+    def test_project_map_uses_selected_historical_references_and_excludes_outside_papers(self):
+        a, b = "Control System Foundations", "Measured Intervention Outcomes"
+        aid = self.publish("a", a, "Measured result.")
+        raw = f"Measured result.\nReferences\n[1] Author. {a}. 2018."
+        old = self.publish("b", b, raw)
+        self.publish("c", "Outside Citation Example", f"Measured result.\nReferences\n[1] {a}.")
+        project = {"project_id": "demo"}
+        ccfa_builtin.dispatch(self.db, "ccfa_project", {**project, "title": "Demo"})
+        for sid, digest in (("a", aid), ("b", old)):
+            rev = workspace.dispatch(self.db, "project_materials", project)["revision"]
+            workspace.dispatch(self.db, "project_link", {**project, "revision": rev, "source_id": sid, "digest": digest})
+        new = self.publish("b", b, "Measured result.\nReferences removed in this revision.")
+        data = paper_lineage.lineage(self.db, project_id="demo")
+        self.assertEqual(data["total_papers"], 2)
+        edge, = data["citations"]
+        self.assertEqual((edge["source_id"], edge["target_id"], edge["digest"]), ("b", "a", old))
+        passage = library.read_source(self.db, "b", digest=old, offset=edge["start"], limit=len(edge["quote"]))
+        self.assertEqual(passage["content"], edge["quote"])
+        self.assertEqual(paper_lineage.lineage(self.db, "b", old)["citations"], [edge])
+        self.assertEqual(paper_lineage.lineage(self.db, "b", new)["citations"], [])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            paper_lineage.lineage(self.db, "b", "0" * 64)
+
+    def test_map_rejects_stale_reference_offsets_and_unlinked_mentions(self):
+        self.stage("a", "Control System Foundations", "Material.")
+        self.stage("b", "Measured Intervention Outcomes", "References\n[1] Control System Foundations.")
+        with library._connection(self.db, write=True) as conn:
+            conn.execute("UPDATE source_references SET start=start+1,end=end+1 WHERE source_id='b'")
+        self.assertEqual(paper_lineage.lineage(self.db, "b")["citations"], [])
+
+    def test_map_preserves_unicode_page_anchors(self):
+        title = "Control System Foundations"
+        self.stage("a", title, "Material.")
+        raw = "🧪 First page.\nReferences\n[1] Control System Foundations."
+        boundary = raw.index("References")
+        library.put(self.db, "b", "paper", "Measured Intervention Outcomes", raw, sha256(raw.encode()).hexdigest(),
+                    file_info={"path_key": str(Path(self.db).with_name("fixture.pdf")), "stamp": "test"},
+                    page_ranges=[dict(page=1, start=0, end=boundary), dict(page=2, start=boundary, end=len(raw))])
+        edge, = paper_lineage.lineage(self.db, "a")["citations"]
+        self.assertEqual(edge["page"], 2)
+        self.assertEqual(raw[edge["start"]:edge["end"]], edge["quote"])
 
     def test_pending_papers_project_scope_and_stale_comparisons(self):
         a = self.publish("a", "Control System Foundations", "Measured result.")

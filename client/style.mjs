@@ -1,4 +1,6 @@
-export const wikiStyles = `
+import { lineageStyles } from './lineage.mjs'
+
+export const wikiStyles = lineageStyles + `
 .rw-view {
   --rw-paper: var(--color-background-primary, var(--color-background, Canvas));
   --rw-ink: var(--color-text-primary, var(--color-foreground, CanvasText));

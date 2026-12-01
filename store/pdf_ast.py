@@ -249,6 +249,32 @@ def _words(text):
     return re.findall(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+", unicodedata.normalize("NFKC", text).casefold())
 
 
+def title_resolver(papers):
+    """Match a complete local paper title; reject ambiguous titles and merged references."""
+    titles = defaultdict(list)
+    for sid, title in papers:
+        words = tuple(_words(title))
+        if len(words) >= 3 and sum(map(len, words)) >= 10:
+            titles[words].append(sid)
+    prefixes = defaultdict(list)
+    for words, ids in titles.items():
+        prefixes[words[:3]].append((words, ids))
+
+    def resolve(raw, citing):
+        words = tuple(_words(raw))
+        matches = []
+        for i in range(len(words) - 2):
+            for title, ids in prefixes.get(words[i:i + 3], ()):
+                if words[i:i + len(title)] == title:
+                    matches.append((i, i + len(title), ids))
+        targets = {sid for a, b, ids in matches
+                   if not any(x <= a and b <= y and (x, y) != (a, b) for x, y, _ in matches)
+                   for sid in ids}
+        return next(iter(targets)) if len(targets) == 1 and citing not in targets else None
+
+    return resolve
+
+
 def citations(conn):
     """Only resolve a whole, uniquely titled local paper in a bibliography record."""
     from . import library
@@ -256,40 +282,16 @@ def citations(conn):
     if not library._has_table(conn, "source_references"):
         return []
     published = revisions.publication_table(conn, with_content=True)
-    titles = defaultdict(list)
-    snapshots = {}
-    for sid, title, digest in conn.execute(
-        f"SELECT source_id,title,digest FROM {published} WHERE kind='paper'"
-    ):
-        snapshots[sid] = digest
-        words = tuple(_words(title))
-        if len(words) >= 3 and sum(map(len, words)) >= 10:
-            titles[words].append(sid)
-    prefixes = defaultdict(list)
-    for words, ids in titles.items():
-        if len(ids) == 1:
-            prefixes[words[:3]].append((words, ids[0]))
+    papers = list(conn.execute(f"SELECT source_id,title,digest FROM {published} WHERE kind='paper'"))
+    snapshots = {sid: digest for sid, _, digest in papers}
+    resolve = title_resolver((sid, title) for sid, title, _ in papers)
     edges = []
     for row in conn.execute(
         f"""SELECT r.* FROM source_references r JOIN {published} s USING(source_id,digest) WHERE s.kind='paper'
             AND r.start>=0 AND r.end=r.start+length(r.raw) AND substr(s.content,r.start+1,r.end-r.start)=r.raw"""
     ):
-        words = tuple(_words(row["raw"]))
-        matches = []
-        for i in range(len(words) - 2):
-            for title, sid in prefixes.get(words[i : i + 3], ()):
-                if words[i : i + len(title)] == title:
-                    matches.append((i, i + len(title), sid))
-        targets = {
-            sid
-            for a, b, sid in matches
-            if sid != row["source_id"]
-            and not any(x <= a and b <= y and (x, y) != (a, b) for x, y, _ in matches)
-        }
-        # A merged bibliography paragraph containing two complete paper titles is ambiguous.
-        if len(targets) != 1:
-            continue
-        for sid in targets:
+        sid = resolve(row["raw"], row["source_id"])
+        if sid:
             edges.append(
                 dict(
                     source_id=row["source_id"],

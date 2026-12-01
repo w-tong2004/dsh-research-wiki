@@ -294,6 +294,8 @@ export function createReaderViews(React, { request, share, button, badge }) {
       h('div', { className: 'rw-reader-tools' },
         button('来源目录', () => setSide(value => value === 'outline' ? '' : 'outline'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'outline' }),
         button('关联证据', () => setSide(value => value === 'evidence' ? '' : 'evidence'), 'rw-chip rw-reader-toggle', { 'aria-pressed': side === 'evidence' }),
+        doc.kind==='paper' && button('论文脉络', () => navigate({screen:'lineage',source_id:name,digest:doc.digest,
+          label:'论文脉络',contextTitle:doc.title}), 'rw-chip'),
         button('提炼进度', () => navigate({ screen: 'progress', name, label: doc.title }), 'rw-chip'),
         ['published','historical'].includes(doc.snapshot) && button('阅读最新原文', () => navigate({ screen: 'passage', name, label: doc.title }), 'rw-chip'),
         zotero,

@@ -98,12 +98,16 @@ test('the native browser reads the local library and exposes paper discovery', a
     const hit = discovery.value.papers[0]
     const excerpt = await request('read', { source_id: hit.source_id, digest: hit.digest, offset: hit.evidence_start ?? 0, limit: 100 })
     assert.equal(excerpt.value.content, 'Recovery increased.')
+    const map = await request('paper_lineage', { source_id:'A', digest:hit.digest })
+    assert.equal(map.ok,true)
+    assert.deepEqual(map.value.papers.map(p=>p.source_id),['A'])
+    assert.deepEqual(map.value.citations,[])
     const fromChat = await tool('discover', { query: 'Recovery', limit: 2, build: false })
     assert.equal(fromChat.papers[0].digest, hit.digest)
     assert.equal((await request('remove', { source_id: 'A' })).ok, false)
     const retired = await request('graph',{overview:true})
     assert.equal(retired.value.replacement,'paper_relations')
-    assert.equal((await request('capabilities',{})).value.version,'1.0.0')
+    assert.equal((await request('capabilities',{})).value.version,'1.1.0')
     assert.equal((await request('status', {})).value.counts.ready, 1)
   } finally {
     await rm(folder, { recursive: true, force: true })

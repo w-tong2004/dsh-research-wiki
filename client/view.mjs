@@ -1,6 +1,7 @@
 import { createWorkbench } from './workbench.mjs'
 import { createReaderViews, readerStyles } from './reader.mjs'
 import { wikiStyles } from './style.mjs'
+import { createLineage } from './lineage.mjs'
 
 const sections = { search: '搜索', projects: '课题', experience: '经验' }
 const dimensions = {task:'任务',dataset:'数据集',metric:'指标',baseline:'基线',budget:'预算'}
@@ -55,6 +56,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
     throw new Error('当前界面无法访问剪贴板。请在原文中选择并复制。')
   }
   const { Reader } = createReaderViews(React, { request:read, share, button, badge })
+  const Lineage = createLineage(React, { useRequest, Result, button, openPaper:(go,paper)=>go(routeForHit(paper)) })
   function SearchResults({ hits, go }) {
     const groups = new Map()
     for (const hit of hits) {
@@ -262,6 +264,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
     }
     return h(Fragment,null,
       h(SearchWithin,{filter:{topic_id:route.id},go}),
+      button('课题论文脉络',()=>go({screen:'lineage',project_id:route.id,label:'课题论文脉络',contextTitle:route.label})),
       section('课题资料', h(Result,{state:materials}, ({items=[],revision}) => h(Fragment,null,
         items.length ? list(items.map(item => h('div',{className:'rw-v1-select-row',key:item.source_id},
           h('input',{type:'checkbox','aria-label':'选择 '+item.title,checked:selected.includes(item.source_id),onChange:()=>choose(item.source_id)}),
@@ -357,7 +360,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
         case 'search': {
           const items = route.query ? data.hits : data.sources
           return h(Fragment,null,route.query && data.detail && note(data.detail),
-            route.query && data.coverage && note(((data.channels||[]).map(v=>({keyword:'关键词',dense:'语义'}[v]||v)).join(' + ')||'本地原文')+
+            route.query && data.coverage && note(((data.channels||[]).map(v=>({keyword:'关键词',dense:'语义',outline:'章节与原文'}[v]||v)).join(' + ')||'本地原文')+
               ' · 语义索引覆盖 '+(data.coverage.indexed_sources||0)+' / '+(data.coverage.total_sources||0)+' 份资料'),
             route.query && items?.length>0 && note('以下是相关材料。请核对原句是否直接回答了这个问题。'),
             section(route.query ? '检索结果' : '最近资料', items?.length ? route.query ? h(SearchResults,{hits:items,go}) :
@@ -411,6 +414,7 @@ export function createWikiView(React, request, control, { browseOnly = false, st
           h('input',{'aria-label':'新课题名称',value:title,placeholder:'新课题名称',onChange:e=>setTitle(e.target.value)}),
           h('button',{type:'submit',className:'rw-btn',disabled:!title.trim()||saving},'新建课题')),
         s==='project' ? h(Project,{key:route.id,route,go,version,onExport:fetchExport,perform}) :
+        s==='lineage' ? h(Lineage,{key:JSON.stringify(route),route,go,version}) :
         s==='passage' ? h(Reader,{key:JSON.stringify(route),route,navigate:go,
           review:control?async args=>control('review',{args}):undefined,
           related:(doc,excerpt)=>h(Fragment,null,h(SearchWithin,{filter:{source_id:route.name},go}),h(SelectedExport,{action:'source_export',args:{source_id:route.name,digest:doc.digest},save:fetchExport,version,label:'这份资料'}),doc.discussion_origin && section('讨论依据',

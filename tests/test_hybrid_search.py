@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from store import cancellation, embedding, experience, library, search_index, search_v1, semantic
+from store import cancellation, ccfa_builtin, embedding, experience, library, search_index, search_v1, semantic, workspace
 
 
 class Encoder:
@@ -70,6 +70,40 @@ class SearchTest(unittest.TestCase):
 
     def search(self, query, **kwargs):
         return search_v1.search(self.db, query, encoder=self.encoder, **kwargs)
+
+    def test_only_requested_section_and_children_can_supply_originals(self):
+        body = ("1 Introduction\nThe performance terms occur in the introduction.\n"
+                "3 Methods\nThe design reads a small routing table.\n"
+                "3.1 Selection\nThe delayed commit rule uses a distinct signal.\n"
+                "3.2 Validation\nThe verifier checks an independent signal after retrieval.\n"
+                "4 Results\nPerformance improved across trials. See Section 3.")
+        self.put("a", body, title="AlphaProbe: Controlled Paper")
+        for indexed in (False, True):
+            if indexed:
+                self.build()
+            hits = self.search("AlphaProbe 第三章的 performance", scope="paper")["hits"]
+            self.assertTrue(hits)
+            self.assertTrue(any("delayed commit" in h["evidence_quote"] for h in hits))
+            self.assertTrue(all(body.index("3 Methods") <= h["evidence_start"] < h["evidence_end"] <= body.index("4 Results") for h in hits))
+            subsection = self.search("Section 3.1 performance", source_id="a")["hits"]
+            self.assertTrue(subsection)
+            self.assertTrue(all(body.index("3.1 Selection") <= h["evidence_start"] < h["evidence_end"] <= body.index("3.2 Validation") for h in subsection))
+            self.assertFalse(self.search("AlphaProbe Section 99 performance", scope="paper")["hits"])
+
+    def test_named_paper_outside_the_project_does_not_become_a_citing_paper_hit(self):
+        self.put("a", "Performance measurement of the system.", title="AlphaProbe: Controlled Paper")
+        bid = self.put("b", "We compare our performance to AlphaProbe.", title="BetaTool: Other Paper")
+        project = {"project_id": "topic"}
+        ccfa_builtin.dispatch(self.db, "ccfa_project", {**project,"title":"Study of AlphaProbe"})
+        revision = workspace.dispatch(self.db,"project_materials",project)["revision"]
+        workspace.dispatch(self.db,"project_link",{**project,"source_id":"b","digest":bid,"revision":revision})
+        for indexed in (False, True):
+            if indexed:
+                self.build()
+            result = self.search("AlphaProbe performance", topic_id="topic")
+            self.assertEqual(result["hits"], [])
+            self.assertIn("未选入",result["detail"])
+            self.assertTrue(self.search("BetaTool performance",topic_id="topic")["hits"])
 
     def test_empty_and_missing_index_read_is_side_effect_free(self):
         self.assertEqual(self.search("w")["hits"], [])

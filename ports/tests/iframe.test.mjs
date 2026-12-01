@@ -56,6 +56,32 @@ async function clickThrough() {
     await click('Zotero 测试论文')
     await includes('原文预算')
     await wait(()=>document.querySelector('mark')?.textContent==='预算','Unicode quote highlight')
+    await click('论文脉络')
+    const edgeButton=await wait(()=>document.querySelector('svg g[data-from="p0"][data-to="zotero-user-ABCD2345"]'),'arrow from cited paper into citing paper')
+    expect(edgeButton.getAttribute('aria-label')==='Zotero 测试论文 引用 材料甲','citation direction')
+    expect(document.documentElement.scrollWidth<=innerWidth+1,'chart overflows the host')
+    const stroke=edgeButton.querySelector('.rw-lineage-hit')
+    expect(stroke.getTotalLength()>10 && edgeButton.querySelector('[marker-end]'),'missing visible arrow')
+    const region=document.querySelector('.rw-lineage-scroll')
+    region.scrollIntoView({block:'center'})
+    const midpoint=()=>stroke.getPointAtLength(stroke.getTotalLength()/2).matrixTransform(stroke.getScreenCTM())
+    region.scrollLeft+=midpoint().x-region.getBoundingClientRect().left-region.clientWidth/2
+    const point=midpoint(), target=document.elementFromPoint(point.x,point.y)
+    expect(target?.closest('g')===edgeButton,'line cannot be selected with a pointer')
+    target.dispatchEvent(new MouseEvent('click',{bubbles:true}))
+    await includes('定位参考文献原文')
+    await click('关闭详情')
+    edgeButton.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+    await click('定位参考文献原文')
+    await wait(()=>document.querySelector('mark')?.textContent==='[1] 作者. 材料甲. 2020.','pinned bibliography highlight')
+    await click('‹ 返回')
+    await wait(()=>document.querySelector('button[data-paper="p0"]'),'paper card')
+    document.querySelector('button[data-paper="p0"]').click()
+    await click('以此论文展开脉络')
+    await includes('这篇论文尚未找到可核对的库内引用。')
+    await click('‹ 返回')
+    await click('‹ 返回')
+    await wait(()=>document.querySelector('mark')?.textContent==='预算','back to first paper')
     await click('关联证据')
     const exportSource=[...document.querySelectorAll('summary')].find(x=>x.textContent==='导出这份资料')
     exportSource.click()
@@ -79,6 +105,14 @@ async function clickThrough() {
     await click('‹ 返回')
     await click('课题')
     await click('测试课题')
+    await includes('材料甲')
+    await click('课题论文脉络')
+    await includes('引用层级 2')
+    const cycle=await wait(()=>document.querySelector('g[data-from="p1"][data-to="p0"]'),'project reciprocal citations')
+    expect(document.querySelector('g[data-from="p0"][data-to="p1"]'),'missing reverse edge')
+    cycle.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}))
+    await includes('[1] 材料乙')
+    await click('‹ 返回')
     await includes('材料甲')
     document.querySelector('input[aria-label="选择 材料甲"]').click()
     document.querySelector('input[aria-label="选择 材料乙"]').click()
@@ -187,7 +221,8 @@ function hostScript(expectedVersion) {
 function fixture() {
   const digest='1'.repeat(64)
   const paper={kind:'paper',source_id:'zotero-user-ABCD2345',digest,title:'Zotero 测试论文'}
-  const items=['材料甲','材料乙'].map((title,i)=>({...paper,title,source_id:'p'+i}))
+  const items=['材料甲','材料乙','材料丙'].map((title,i)=>({...paper,title,source_id:'p'+i}))
+  const bibliography='[1] 作者. 材料甲. 2020.', content='原文预算\nReferences\n'+bibliography
   return ({action,args})=>{
     switch(action) {
       case 'task_status': return {index:{state:'done'},extractions:[],import_issues:[{id:'ocr1',name:'扫描件.pdf',status:'needs_ocr',detail:'未找到可提取文字'}]}
@@ -196,7 +231,20 @@ function fixture() {
       case 'search_v1': assert.equal(args.query,'预算');return {hits:[paper,{...paper,evidence_start:2,evidence_quote:'预算'},
         {kind:'topic',project_id:'topic',title:'候选课题'}, {...paper,evidence_start:0,evidence_quote:'原文'},
         {...paper,evidence_start:8,evidence_quote:'第三处证据'}]}
-      case 'read': assert.equal(args.digest,digest);return {...paper,content:'原文预算',total_length:4,offset:0,end_offset:4}
+      case 'read': assert.equal(args.digest,digest);return {...paper,content,total_length:content.length,offset:0,end_offset:content.length}
+      case 'paper_lineage': {
+        if(args.project_id) {
+          assert.equal(args.project_id,'topic')
+          return {project_id:'topic',papers:items,total_citations:3,total_papers:3,
+            citations:[[0,1],[1,0],[2,0]].map(([a,b])=>({source_id:items[a].source_id,target_id:items[b].source_id,
+              digest,quote:'[1] '+items[b].title,start:0}))}
+        }
+        assert.equal(args.digest,digest)
+        if(args.source_id==='p0') return {source_id:'p0',papers:[items[0]],citations:[],total_citations:0,total_papers:1}
+        assert.equal(args.source_id,paper.source_id)
+        return {source_id:paper.source_id,papers:[paper,items[0]],total_citations:1,total_papers:2,
+          citations:[{source_id:paper.source_id,target_id:'p0',digest,quote:bibliography,start:content.indexOf(bibliography),end:content.length}]}
+      }
       case 'sections': return {sections:[]}
       case 'page': return {entries:[]}
       case 'discussion_notes': return {notes:[]}

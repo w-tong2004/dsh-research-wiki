@@ -62,7 +62,9 @@ test('project capabilities and retired graph operations share one read-only cont
   assert.deepEqual(report.navigation,['search','projects','experience'])
   assert.equal(report.schema_version,5)
   assert.equal(report.index_format,1)
-  for(const name of ['graph','paper_lineage','paper_matrix','paths']) assert.equal((await call('wiki_query',name)).retired,true)
+  assert.ok(report.reads.includes('paper_lineage'))
+  await assert.rejects(call('wiki_query','paper_lineage'), /exactly one/)
+  for(const name of ['graph','paper_matrix','paths']) assert.equal((await call('wiki_query',name)).retired,true)
   await assert.rejects(access(db),{code:'ENOENT'})
 })
 
