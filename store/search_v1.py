@@ -314,11 +314,15 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
         lexical = _lexical(main, candidates, question if reading else query, scope, source_id, members, mode == "exact", max(pool,100) if broad else pool)
         lists = [("keyword", lexical)]
         section_bounds = {}
+        section_detail = ""
         if reading:
-            outlined, section_bounds = reading_search.structural(main,reading_sources,reading)
+            outlined, section_bounds, located = reading_search.structural(main,reading_sources,reading)
             lists.append(("outline",outlined[:pool]))
-            if reading.section and not any(section_bounds.values()):
-                result["detail"] = "在所选资料的原文目录中未找到第 "+reading.section+" 节。"
+            missing = [n for n in reading.sections if n not in located]
+            if missing:
+                section_detail = "在所选资料的原文目录中未找到第 "+"、".join(missing)+" 节。"
+            if reading.sections and not located:
+                result["detail"] = section_detail
                 return result
         active = index._generation(side, "active")
         if mode == "hybrid" and active and status["active_generation"] is not None:
@@ -342,6 +346,8 @@ def search(db, query, limit=12, *, scope="all", mode="hybrid", source_id=None, t
                                 and any(a <= rec.start < rec.end <= b for a,b in section_bounds.get(sid, []))])
                      for channel, items in lists]
         order, scores, found, matches = _rank_evidence(model_query if broad else query, catalogue, lists, limit, rerank, result, broad,reading)
+        if section_detail:
+            result["detail"] = (section_detail+" "+result["detail"]).strip()
         ranked = []
         shown = []
         for key in order:

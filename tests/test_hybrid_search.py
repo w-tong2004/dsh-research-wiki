@@ -105,6 +105,26 @@ class SearchTest(unittest.TestCase):
             self.assertIn("未选入",result["detail"])
             self.assertTrue(self.search("BetaTool performance",topic_id="topic")["hits"])
 
+    def test_section_lists_ranges_and_partial_coverage(self):
+        body = "\n".join(f"{i} Heading\nUnique content of section {i} is present." for i in range(1,7))
+        self.put("a", body, title="AlphaProbe: Controlled Paper")
+        intervals = {i:(body.index(f"{i} Heading"), body.index(f"{i+1} Heading") if i < 6 else len(body)) for i in range(1,7)}
+        for indexed in (False, True):
+            if indexed:
+                self.build()
+            for query, expected in [("第3节和第4节", {3,4}), ("sections 3 and 4", {3,4}), ("sections 2 and 5", {2,5}),
+                                    ("第3节至第5节", {3,4,5}), ("sections 3 through 5", {3,4,5}),
+                                    ("sections 3 and 8", {3})]:
+                result = self.search(query, source_id="a")
+                quotes = [row["evidence_quote"] for row in result["hits"]]
+                for i in expected:
+                    self.assertTrue(any(f"Unique content of section {i}" in q for q in quotes), query)
+                for h in result["hits"]:
+                    touched = {i for i,(a,b) in intervals.items() if max(a,h["evidence_start"]) < min(b,h["evidence_end"])}
+                    self.assertLessEqual(touched, expected)
+                if "8" in query:
+                    self.assertIn("未找到第 8 节",result["detail"])
+
     def test_empty_and_missing_index_read_is_side_effect_free(self):
         self.assertEqual(self.search("w")["hits"], [])
         self.assertFalse(Path(self.db).exists())

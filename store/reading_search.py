@@ -187,6 +187,43 @@ NUMS = {
     "十": 10,
 }
 
+_ORDINAL = r"(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+)"
+_ARABIC = r"\d+(?:\.\d+)*"
+_REQUESTED_SECTIONS = re.compile(
+    rf"第\s*{_ORDINAL}(?:\s*[章节]?\s*(?:和|与|及|、|，|,|至|到|[-–—~～])\s*第?\s*{_ORDINAL})*\s*[章节]"
+    rf"|(?:\bsections?\b|\bchapters?\b|§§?)\s*{_ARABIC}(?:\s*(?:,\s*(?:and\s+)?|\band\b|\bthrough\b|\bto\b|[-–—])"
+    rf"\s*(?:(?:sections?|chapters?)\s+)?{_ARABIC})*", re.I
+)
+
+
+def _number(value):
+    if value in NUMS:
+        return str(NUMS[value])
+    if re.fullmatch(r"[一二三四五六七八九]?十[一二三四五六七八九]?", value):
+        left, right = value.split("十")
+        return str(NUMS.get(left, 1) * 10 + NUMS.get(right, 0))
+    return value
+
+
+def _requested_numbers(text):
+    numbers = []
+    for group in _REQUESTED_SECTIONS.finditer(text):
+        clause = group[0]
+        last, stop = None, 0
+        for match in re.finditer(_ORDINAL, clause):
+            value = _number(match[0])
+            if last and re.search(r"至|到|[-–—~～]|\b(?:to|through)\b", clause[stop:match.start()], re.I):
+                first, final = last.split("."), value.split(".")
+                if first[:-1] != final[:-1] or not (first[-1].isdigit() and final[-1].isdigit()):
+                    return ()  # A cross-level range needs the actual hierarchy; allow full-paper ranking.
+                a, b = int(first[-1]), int(final[-1])
+                if not 0 <= b-a <= 64:
+                    return ()
+                numbers.extend(".".join([*first[:-1], str(i)]) for i in range(a+1,b))
+            numbers.append(value)
+            last, stop = value, match.end()
+    return tuple(dict.fromkeys(numbers))
+
 
 def diagnostic_query(query):
     """Keep the causal question in a long request that also narrates prior experiments."""
@@ -216,26 +253,22 @@ def diagnostic_query(query):
 class ReadingQuestion:
     text: str
     fields: list
-    section: str
+    sections: tuple
     table: str
+
+    @property
+    def section(self):
+        return self.sections[0] if self.sections else ""
 
     @classmethod
     def parse(cls, text):
-        section = re.search(
-            r"第\s*([一二三四五六七八九十\d.]+)\s*[章节]|(?:section|chapter|§)\s*(\d+(?:\.\d+)*)",
-            text,
-            re.I,
-        )
-        number = (
-            next((part for part in section.groups() if part), "") if section else ""
-        )
         table = re.search(
             r"(?:table|表)\s*[第#]?\s*(\d+|[一二三四五六七八九十])", text, re.I
         )
         return cls(
             text,
             [f for f in FIELDS if f[0].search(text)],
-            str(NUMS.get(number, number)),
+            _requested_numbers(text),
             str(NUMS.get(table[1], table[1])) if table else "",
         )
 
@@ -289,7 +322,7 @@ _HEADING_NUMBER = re.compile(
 )
 
 
-def _section_bounds(body, outline, number):
+def _section_bounds(body, outline, numbers):
     """Read section numbers from the original heading; the display title may omit them."""
     numbered = []
     for start, end, title in outline:
@@ -297,24 +330,28 @@ def _section_bounds(body, outline, number):
         match = _HEADING_NUMBER.match(line) or _HEADING_NUMBER.match(title)
         if match:
             value = match[1] or match[2]
-            numbered.append((start, end, str(NUMS.get(value, value))))
+            numbered.append((start, end, _number(value)))
     ranges = []
+    found = set()
     for start, end, value in numbered:
-        if value != number and not value.startswith(number + "."):
+        matched = {n for n in numbers if value == n or value.startswith(n + ".")}
+        if not matched:
             # Markdown nesting can disagree with the printed section number.
             if ranges and start < ranges[-1][1]:
                 ranges[-1] = (ranges[-1][0], start)
             continue
+        found.update(matched)
         if ranges and start <= ranges[-1][1]:
             ranges[-1] = (ranges[-1][0], max(end, ranges[-1][1]))
         else:
             ranges.append((start, end))
-    return ranges
+    return ranges, found
 
 
 def structural(main, catalogue, plan):
     candidates = []
     sections = {}
+    found_numbers = set()
     identifiers = {
         t.casefold()
         for t in WORD.findall(plan.text)
@@ -335,7 +372,8 @@ def structural(main, catalogue, plan):
             parsed, _ = pdf_ast.structure(body, [])
             outline = [(row[4], row[5], row[3]) for row in parsed]
         if plan.section:
-            sections[sid] = _section_bounds(body, outline, plan.section)
+            sections[sid], found = _section_bounds(body, outline, plan.sections)
+            found_numbers.update(found)
             pages = [(page, max(left, start), min(right, end)) for page, left, right in pages
                      for start, end in sections[sid] if max(left, start) < min(right, end)]
         heads = {start:title for start, _, title in outline}
@@ -415,7 +453,7 @@ def structural(main, catalogue, plan):
                             "passage", f"{start}:{end}", quote, start, end, quote
                         )
                         candidates.append((score, sid, rec))
-    return sorted(candidates, key=lambda h: (-h[0], h[1], h[2].start)), sections
+    return sorted(candidates, key=lambda h: (-h[0], h[1], h[2].start)), sections, found_numbers
 
 
 def overlap(a, b):
